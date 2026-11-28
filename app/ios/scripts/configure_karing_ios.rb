@@ -33,8 +33,11 @@ runner.build_configurations.each do |config|
 end
 
 plugin = runner_group.new_file("KaringPlugin.swift")
-unless runner.source_build_phase.files_references.include?(plugin)
-  runner.source_build_phase.add_file_reference(plugin)
+scene = runner_group.new_file("SceneDelegate.swift")
+[plugin, scene].each do |reference|
+  unless runner.source_build_phase.files_references.include?(reference)
+    runner.source_build_phase.add_file_reference(reference)
+  end
 end
 
 project.save
