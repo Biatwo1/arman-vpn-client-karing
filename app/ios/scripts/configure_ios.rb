@@ -78,6 +78,7 @@ configure(runner, BUNDLE_ID, "15.0", TEAM_ID)
 runner.build_configurations.each do |config|
   config.build_settings["CODE_SIGN_ENTITLEMENTS"] = "Runner/Runner.entitlements"
   config.build_settings["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
+  config.build_settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = ["$(inherited)", "PAID_TUNNEL_APP"]
 end
 
 runner_group = group(project, project.main_group, "Runner")

@@ -1,4 +1,4 @@
-#if !KARING_APP
+#if PAID_TUNNEL_APP
 import Flutter
 import Foundation
 import Mobile

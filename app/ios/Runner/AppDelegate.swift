@@ -7,10 +7,10 @@ final class AppDelegate: FlutterAppDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-#if KARING_APP
-        KaringPlugin.register(with: self)
-#else
+#if PAID_TUNNEL_APP
         IosCorePlugin.register(with: self)
+#else
+        KaringPlugin.register(with: self)
 #endif
         GeneratedPluginRegistrant.register(with: self)
         return super.application(

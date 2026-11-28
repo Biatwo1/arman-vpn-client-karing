@@ -28,18 +28,13 @@ runner.build_configurations.each do |config|
   settings["MARKETING_VERSION"] = version[1]
   settings["CURRENT_PROJECT_VERSION"] = version[2]
   settings["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
-  settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = ["$(inherited)", "KARING_APP"]
   settings.delete("CODE_SIGN_ENTITLEMENTS")
   settings.delete("DEVELOPMENT_TEAM")
 end
 
 plugin = runner_group.new_file("KaringPlugin.swift")
-legacy_plugin = runner_group.new_file("IosCorePlugin.swift")
 unless runner.source_build_phase.files_references.include?(plugin)
   runner.source_build_phase.add_file_reference(plugin)
-end
-unless runner.source_build_phase.files_references.include?(legacy_plugin)
-  runner.source_build_phase.add_file_reference(legacy_plugin)
 end
 
 project.save
