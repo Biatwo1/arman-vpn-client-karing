@@ -8,9 +8,13 @@ final class AppDelegate: FlutterAppDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
 #if PAID_TUNNEL_APP
-        IosCorePlugin.register(with: self)
+        if let registrar = registrar(forPlugin: "IosCorePlugin") {
+            IosCorePlugin.register(with: registrar)
+        }
 #else
-        KaringPlugin.register(with: self)
+        if let registrar = registrar(forPlugin: "KaringPlugin") {
+            KaringPlugin.register(with: registrar)
+        }
 #endif
         GeneratedPluginRegistrant.register(with: self)
         return super.application(
