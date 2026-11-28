@@ -75,7 +75,8 @@ jobs:
         run: |
           flutter pub get
           gem install xcodeproj --no-document
-          python3 -m pip install --quiet Pillow
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet Pillow
 
       - name: Build Go core
         working-directory: core
@@ -89,7 +90,8 @@ jobs:
         run: bash ios/scripts/build_hev.sh
 
       - name: Generate app icon
-        run: python3 ios/scripts/generate_icons.py
+        run: |
+          "$RUNNER_TEMP/icon-venv/bin/python" ios/scripts/generate_icons.py
 
       - name: Configure Xcode project
         run: ruby ios/scripts/configure_ios.rb
