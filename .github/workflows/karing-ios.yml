@@ -95,5 +95,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: arman-karing-unsigned-ipa
-          path: build/ios/arman-karing-unsigned.ipa
+          path: app/build/ios/arman-karing-unsigned.ipa
           if-no-files-found: error
