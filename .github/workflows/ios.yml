@@ -105,7 +105,26 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-unsigned-archive
-          path: build/ios/archive/Runner.xcarchive
+          path: app/build/ios/archive/Runner.xcarchive
+          if-no-files-found: error
+
+      - name: Package unsigned IPA
+        if: ${{ !inputs.signed }}
+        run: |
+          rm -rf build/ios/unsigned-ipa
+          mkdir -p build/ios/unsigned-ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/unsigned-ipa/Payload/
+          ipa="$PWD/build/ios/arman-vpn-unsigned.ipa"
+          (cd build/ios/unsigned-ipa && zip -q -r "$ipa" Payload)
+          test -f "$ipa"
+          ls -lh "$ipa"
+
+      - name: Upload unsigned IPA
+        if: ${{ !inputs.signed }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: arman-vpn-ios-unsigned-ipa
+          path: app/build/ios/arman-vpn-unsigned.ipa
           if-no-files-found: error
 
       - name: Install signing key
