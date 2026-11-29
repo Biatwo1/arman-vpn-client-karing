@@ -15,6 +15,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     private var reconnectAttempts = 0
     private var managerLoading = false
     private var managerLoadCompletions: [(NETunnelProviderManager?) -> Void] = []
+    private var restoringVPN = false
 
     static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(
@@ -140,6 +141,19 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         }
     }
 
+    private func makeTunnelProtocol() throws -> NETunnelProviderProtocol {
+        let tunnelProtocol = NETunnelProviderProtocol()
+        tunnelProtocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
+        tunnelProtocol.serverAddress = "Arman VPN"
+        tunnelProtocol.disconnectOnSleep = false
+        tunnelProtocol.includeAllNetworks = true
+        tunnelProtocol.enforceRoutes = true
+        tunnelProtocol.providerConfiguration = [
+            "dataDir": try ArmanConfig.dataDirectory().path,
+        ]
+        return tunnelProtocol
+    }
+
     private func setVPN(on: Bool, result: @escaping FlutterResult) {
         store.desiredOn = on
         reconnectWorkItem?.cancel()
@@ -175,16 +189,9 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                 self.store.phase = "connecting"
                 self.store.lastError = ""
 
-                let tunnelProtocol = NETunnelProviderProtocol()
-                tunnelProtocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
-                tunnelProtocol.serverAddress = "Arman VPN"
-                tunnelProtocol.disconnectOnSleep = false
-                tunnelProtocol.includeAllNetworks = true
-                tunnelProtocol.enforceRoutes = true
+                let tunnelProtocol: NETunnelProviderProtocol
                 do {
-                    tunnelProtocol.providerConfiguration = [
-                        "dataDir": try ArmanConfig.dataDirectory().path,
-                    ]
+                    tunnelProtocol = try self.makeTunnelProtocol()
                 } catch {
                     self.store.phase = "disconnected"
                     self.store.lastError = error.localizedDescription
@@ -356,12 +363,34 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         loadManager { [weak self] manager in
             guard let self, let manager else { return }
             self.manager = manager
-            guard !self.isActive(manager.connection.status) else { return }
+            guard !self.restoringVPN, !self.isActive(manager.connection.status) else { return }
+            self.restoringVPN = true
             self.reconnectAttempts = 0
             do {
-                try manager.connection.startVPNTunnel(options: nil)
+                manager.localizedDescription = "Arman VPN"
+                manager.protocolConfiguration = try self.makeTunnelProtocol()
+                manager.isEnabled = true
+                manager.isOnDemandEnabled = false
+                manager.saveToPreferences { error in
+                    self.main.async {
+                        self.restoringVPN = false
+                        if let error {
+                            self.store.lastError = error.localizedDescription
+                            self.store.phase = "disconnected"
+                            return
+                        }
+                        do {
+                            try manager.connection.startVPNTunnel(options: nil)
+                        } catch {
+                            self.store.lastError = error.localizedDescription
+                            self.store.phase = "disconnected"
+                        }
+                    }
+                }
             } catch {
+                self.restoringVPN = false
                 self.store.lastError = error.localizedDescription
+                self.store.phase = "disconnected"
             }
         }
     }
