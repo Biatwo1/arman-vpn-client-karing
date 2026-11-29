@@ -148,15 +148,21 @@ extension_embed_app = copy_phase(runner, "Embed App Extensions", "13")
 extension_embed_app.add_file_reference(extension.product_reference, "CodeSignOnCopy")
 
 thin_binary = runner.build_phases.find do |phase|
-  phase.isa == "PBXShellScriptBuildPhase" && phase.name == "Thin Binary"
+  next false unless phase.isa == "PBXShellScriptBuildPhase"
+  script = phase.shell_script.to_s
+  phase.name.to_s.include?("Thin Binary") ||
+    (script.include?("xcode_backend.sh") && script.include?("thin"))
 end
 if thin_binary
   phases = runner.build_phases
-  phases.delete(runner_embed)
-  phases.delete(extension_embed_app)
+  embed_phases = phases.select do |phase|
+    phase.isa == "PBXCopyFilesBuildPhase" && ["10", "13"].include?(phase.dst_subfolder_spec)
+  end
+  embed_phases.each { |phase| phases.delete(phase) }
   index = phases.index(thin_binary)
-  phases.insert(index + 1, runner_embed)
-  phases.insert(index + 2, extension_embed_app)
+  embed_phases.each_with_index { |phase, offset| phases.insert(index + 1 + offset, phase) }
+else
+  warn "Thin Binary phase not found; embed phases left in place"
 end
 
 project.save
