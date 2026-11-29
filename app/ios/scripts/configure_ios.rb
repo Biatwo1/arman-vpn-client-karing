@@ -147,4 +147,16 @@ runner.dependencies << dependency
 extension_embed_app = copy_phase(runner, "Embed App Extensions", "13")
 extension_embed_app.add_file_reference(extension.product_reference, "CodeSignOnCopy")
 
+thin_binary = runner.build_phases.find do |phase|
+  phase.isa == "PBXShellScriptBuildPhase" && phase.name == "Thin Binary"
+end
+if thin_binary
+  phases = runner.build_phases
+  phases.delete(runner_embed)
+  phases.delete(extension_embed_app)
+  index = phases.index(thin_binary)
+  phases.insert(index + 1, runner_embed)
+  phases.insert(index + 2, extension_embed_app)
+end
+
 project.save
