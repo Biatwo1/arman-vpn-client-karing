@@ -68,6 +68,10 @@
 	<array>
 		<string>karing</string>
 	</array>
+	<key>AppGroupIdentifier</key>
+	<string>__APP_GROUP__</string>
+	<key>TunnelBundleIdentifier</key>
+	<string>__TUNNEL_BUNDLE_ID__</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

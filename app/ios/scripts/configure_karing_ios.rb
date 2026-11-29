@@ -9,6 +9,14 @@ unless BUNDLE_ID.match?(/\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z/)
   abort "Invalid BUNDLE_ID: #{BUNDLE_ID}"
 end
 
+app_group = ENV["APP_GROUP"].to_s.empty? ? "group.#{BUNDLE_ID}" : ENV["APP_GROUP"]
+tunnel_id = ENV["TUNNEL_BUNDLE_ID"].to_s.empty? ? "#{BUNDLE_ID}.tunnel" : ENV["TUNNEL_BUNDLE_ID"]
+info_path = File.join(PROJECT_DIR, "Runner", "Info.plist")
+info = File.read(info_path)
+info.gsub!("__APP_GROUP__", app_group)
+info.gsub!("__TUNNEL_BUNDLE_ID__", tunnel_id)
+File.write(info_path, info)
+
 pubspec = File.read(File.join(ROOT, "pubspec.yaml"))
 version = pubspec.match(/^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$/m) || abort("Invalid app version")
 

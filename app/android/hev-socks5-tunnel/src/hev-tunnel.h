@@ -51,7 +51,7 @@ hev_tunnel_read (int fd, int mtu, HevTaskIOYielder yielder, void *yielder_data)
     uint32_t type;
     ssize_t s;
 
-    buf = pbuf_alloc (PBUF_RAW, mtu, PBUF_RAM);
+    buf = pbuf_alloc (PBUF_RAW, mtu + sizeof (uint32_t), PBUF_RAM);
     if (!buf)
         return NULL;
 

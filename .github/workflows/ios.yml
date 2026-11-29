@@ -74,7 +74,7 @@ jobs:
       - name: Install dependencies
         run: |
           flutter pub get
-          gem install xcodeproj --no-document
+          gem install xcodeproj -v 1.28.1 --no-document
           python3 -m venv "$RUNNER_TEMP/icon-venv"
           "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet Pillow
 
@@ -93,20 +93,15 @@ jobs:
         run: |
           "$RUNNER_TEMP/icon-venv/bin/python" ios/scripts/generate_icons.py
 
+      - name: Prepare CocoaPods and paid VPN Dart mode
+        run: flutter build ios --release --no-codesign --config-only --dart-define=IOS_VPN_MODE=paid
+
       - name: Configure Xcode project
         run: ruby ios/scripts/configure_ios.rb
 
       - name: Compile unsigned archive
         if: ${{ !inputs.signed }}
-        run: flutter build ios --release --no-codesign
-
-      - name: Upload unsigned archive
-        if: ${{ !inputs.signed }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-unsigned-archive
-          path: app/build/ios/archive/Runner.xcarchive
-          if-no-files-found: error
+        run: flutter build ios --release --no-codesign --dart-define=IOS_VPN_MODE=paid
 
       - name: Package unsigned IPA
         if: ${{ !inputs.signed }}
@@ -199,5 +194,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: arman-vpn-ios-${{ inputs.export_method }}
-          path: build/ios/ipa/*.ipa
+          path: app/build/ios/ipa/*.ipa
           if-no-files-found: error

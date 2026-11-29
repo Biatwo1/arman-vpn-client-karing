@@ -20,10 +20,14 @@ import 'ui/app.dart';
 /// it on quit. Arguments: `--data-dir=<path>` (default: see
 /// [CoreLocator.dataDir]) and `--core=<path>` (default:
 /// [CoreProcess.executableFrom], `core\arman-vpn-core.exe` beside the app).
+const _iosVpnMode = String.fromEnvironment('IOS_VPN_MODE', defaultValue: 'karing');
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) return runAndroid();
-  if (Platform.isIOS) return runKaringApp();
+  if (Platform.isIOS) {
+    return _iosVpnMode == 'paid' ? runIOS() : runKaringApp();
+  }
   final dataDir = CoreLocator.dataDir(args);
   final settings = await AppSettings.load(dataDir);
   final process = CoreProcess(

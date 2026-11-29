@@ -92,8 +92,6 @@ add_source(runner, shared)
 
 mobile = project.frameworks_group.new_file("Frameworks/Mobile.xcframework")
 runner.frameworks_build_phase.add_file_reference(mobile)
-runner_embed = copy_phase(runner, "Embed Arman Frameworks", "10")
-runner_embed.add_file_reference(mobile, "CodeSignOnCopy")
 
 extension = project.new_target(:app_extension, "ArmanTunnel", :ios, "15.0")
 configure(extension, TUNNEL_ID, "15.0", TEAM_ID)
@@ -120,8 +118,6 @@ end
 [
   "PacketTunnelProvider.swift",
   "HevBridge.m",
-  "HevBridge.h",
-  "Hev-Bridging-Header.h",
 ].each do |name|
   add_source(extension, tunnel_group.new_file(name))
 end
@@ -130,8 +126,6 @@ add_source(extension, shared)
 hev = project.frameworks_group.new_file("Frameworks/libhev-socks5-tunnel.xcframework")
 extension.frameworks_build_phase.add_file_reference(hev)
 extension.frameworks_build_phase.add_file_reference(mobile)
-extension_embed = copy_phase(extension, "Embed Arman Frameworks", "10")
-extension_embed.add_file_reference(mobile, "CodeSignOnCopy")
 
 dependency = project.new(Xcodeproj::Project::Object::PBXTargetDependency)
 dependency.name = "ArmanTunnel"
@@ -145,25 +139,8 @@ dependency.target_proxy = proxy
 runner.dependencies << dependency
 
 extension_embed_app = copy_phase(runner, "Embed App Extensions", "13")
-extension_embed_app.add_file_reference(extension.product_reference, "CodeSignOnCopy")
-
-thin_binary = runner.build_phases.find do |phase|
-  next false unless phase.isa == "PBXShellScriptBuildPhase"
-  script = phase.shell_script.to_s
-  phase.name.to_s.include?("Thin Binary") ||
-    (script.include?("xcode_backend.sh") && script.include?("thin"))
-end
-if thin_binary
-  phases = runner.build_phases
-  embed_phases = phases.select do |phase|
-    phase.isa == "PBXCopyFilesBuildPhase" &&
-      ["Embed Frameworks", "Embed Arman Frameworks", "Embed App Extensions"].include?(phase.name)
-  end
-  embed_phases.each { |phase| phases.delete(phase) }
-  index = phases.index(thin_binary)
-  embed_phases.each_with_index { |phase, offset| phases.insert(index + 1 + offset, phase) }
-else
-  warn "Thin Binary phase not found; embed phases left in place"
-end
+build_file = extension_embed_app.add_file_reference(extension.product_reference, true)
+build_file.settings = { "ATTRIBUTES" => ["CodeSignOnCopy"] }
+runner.build_phases.insert(0, extension_embed_app)
 
 project.save
