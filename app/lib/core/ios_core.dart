@@ -40,15 +40,16 @@ class IosCore {
   /// core in the app process so sign-in and settings work before connecting.
   Future<CoreApi> connect() async {
     if (!await isRunning()) {
-      final address = await dashboardAddress();
-      if (address.isEmpty && await vpnActive()) {
-        throw const CoreUnavailable(CoreProblem.starting);
-      }
-      if (address.isEmpty) {
+      final active = await vpnActive();
+      if (!active) {
         final error = await _channel.invokeMethod<String>('startCore');
         if (error != null && error.isNotEmpty) {
           throw CoreUnavailable(CoreProblem.exited, error);
         }
+        throw const CoreUnavailable(CoreProblem.starting);
+      }
+      final address = await dashboardAddress();
+      if (address.isEmpty) {
         throw const CoreUnavailable(CoreProblem.starting);
       }
     }

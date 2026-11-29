@@ -10,6 +10,11 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     private let store = SharedVPNStore.shared
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var reconnectAttempts = 0
+    private var managerLoading = false
+    private var managerLoadCompletions: [(NETunnelProviderManager?) -> Void] = []
 
     static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(
@@ -30,11 +35,24 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         ) { [weak self] _ in
             self?.handleVPNStatusChange()
         }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.restoreDesiredVPN()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.restoreDesiredVPN()
+        }
     }
 
     deinit {
         if let statusObserver {
             NotificationCenter.default.removeObserver(statusObserver)
+        }
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
         }
     }
 
@@ -49,8 +67,16 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         case "isRunning":
             result(MobileRunning())
         case "dashboardAddress":
-            let shared = store.dashboardAddress
-            result(shared.isEmpty ? MobileDashboardAddress() : shared)
+            let local = MobileDashboardAddress()
+            if !local.isEmpty {
+                result(local)
+                return
+            }
+            if let manager, isActive(manager.connection.status) {
+                result(store.dashboardAddress)
+            } else {
+                result("")
+            }
         case "vpnActive":
             loadManager { [weak self] manager in
                 guard let self, let manager else {
@@ -100,11 +126,13 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
             }
             do {
                 let directory = try ArmanConfig.dataDirectory()
+                self.store.dashboardAddress = ""
                 try MobileCore.start(dataDir: directory.path, on: false)
                 self.store.phase = "disconnected"
                 self.store.lastError = ""
                 self.main.async { result(nil) }
             } catch {
+                self.store.lastError = (error as NSError).localizedDescription
                 self.main.async {
                     result((error as NSError).localizedDescription)
                 }
@@ -114,60 +142,76 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
 
     private func setVPN(on: Bool, result: @escaping FlutterResult) {
         store.desiredOn = on
-        loadManager { [weak self] manager in
-            guard let self, let manager else {
-                result(FlutterError(
-                    code: "vpn_unavailable",
-                    message: "The VPN configuration could not be loaded",
-                    details: nil
-                ))
-                return
-            }
-            self.manager = manager
-            manager.localizedDescription = "Arman VPN"
-            if !on {
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        reconnectAttempts = 0
+        worker.async { [weak self] in
+            guard let self else { return }
+            if MobileRunning() {
                 MobileStop()
-                store.dashboardAddress = ""
-                store.phase = "disconnected"
-                manager.connection.stopVPNTunnel()
-                restartLocalCore(result)
-                return
             }
-
-            MobileStop()
-            store.dashboardAddress = ""
-            store.phase = "connecting"
-            store.lastError = ""
-
-            let tunnelProtocol = NETunnelProviderProtocol()
-            tunnelProtocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
-            tunnelProtocol.serverAddress = "Arman VPN"
-            do {
-                tunnelProtocol.providerConfiguration = [
-                    "dataDir": try ArmanConfig.dataDirectory().path,
-                ]
-            } catch {
-                result(FlutterError(code: "vpn_configuration", message: error.localizedDescription, details: nil))
-                return
-            }
-            manager.protocolConfiguration = tunnelProtocol
-            manager.isEnabled = true
-            manager.isOnDemandEnabled = false
-            manager.saveToPreferences { error in
-                self.main.async {
-                    if let error {
-                        self.store.phase = "disconnected"
-                        self.store.lastError = error.localizedDescription
-                        result(FlutterError(code: "vpn_configuration", message: error.localizedDescription, details: nil))
-                        return
+            self.store.dashboardAddress = ""
+            self.loadManager { [weak self] manager in
+                guard let self, let manager else {
+                    self.main.async {
+                        result(FlutterError(
+                            code: "vpn_unavailable",
+                            message: "The VPN configuration could not be loaded",
+                            details: nil
+                        ))
                     }
-                    do {
-                        try manager.connection.startVPNTunnel(options: nil)
-                        self.waitForTunnel(result)
-                    } catch {
-                        self.store.phase = "disconnected"
-                        self.store.lastError = error.localizedDescription
-                        result(FlutterError(code: "vpn_denied", message: error.localizedDescription, details: nil))
+                    return
+                }
+                self.manager = manager
+                manager.localizedDescription = "Arman VPN"
+                if !on {
+                    self.store.phase = "disconnected"
+                    self.store.lastError = ""
+                    manager.connection.stopVPNTunnel()
+                    self.restartLocalCore(result)
+                    return
+                }
+
+                self.store.phase = "connecting"
+                self.store.lastError = ""
+
+                let tunnelProtocol = NETunnelProviderProtocol()
+                tunnelProtocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
+                tunnelProtocol.serverAddress = "Arman VPN"
+                tunnelProtocol.disconnectOnSleep = false
+                tunnelProtocol.includeAllNetworks = true
+                tunnelProtocol.enforceRoutes = true
+                do {
+                    tunnelProtocol.providerConfiguration = [
+                        "dataDir": try ArmanConfig.dataDirectory().path,
+                    ]
+                } catch {
+                    self.store.phase = "disconnected"
+                    self.store.lastError = error.localizedDescription
+                    self.main.async {
+                        result(FlutterError(code: "vpn_configuration", message: error.localizedDescription, details: nil))
+                    }
+                    return
+                }
+                manager.protocolConfiguration = tunnelProtocol
+                manager.isEnabled = true
+                manager.isOnDemandEnabled = false
+                manager.saveToPreferences { error in
+                    self.main.async {
+                        if let error {
+                            self.store.phase = "disconnected"
+                            self.store.lastError = error.localizedDescription
+                            result(FlutterError(code: "vpn_configuration", message: error.localizedDescription, details: nil))
+                            return
+                        }
+                        do {
+                            try manager.connection.startVPNTunnel(options: nil)
+                            self.waitForTunnel(result)
+                        } catch {
+                            self.store.phase = "disconnected"
+                            self.store.lastError = error.localizedDescription
+                            result(FlutterError(code: "vpn_denied", message: error.localizedDescription, details: nil))
+                        }
                     }
                 }
             }
@@ -218,7 +262,9 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         worker.async { [weak self] in
             guard let self else { return }
             for _ in 0..<600 {
-                if !self.store.dashboardAddress.isEmpty {
+                if !self.store.dashboardAddress.isEmpty,
+                   let manager = self.manager,
+                   manager.connection.status == .connected {
                     self.main.async { result(nil) }
                     return
                 }
@@ -231,6 +277,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                 }
                 if let manager = self.manager,
                    manager.connection.status == .disconnected || manager.connection.status == .invalid {
+                    self.store.phase = "disconnected"
                     self.main.async {
                         result(FlutterError(
                             code: "vpn_denied",
@@ -253,21 +300,34 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     }
 
     private func loadManager(completion: @escaping (NETunnelProviderManager?) -> Void) {
-        if let manager {
-            manager.loadFromPreferences { error in
-                self.main.async {
-                    completion(error == nil ? manager : nil)
-                }
+        main.async {
+            if let manager {
+                completion(manager)
+                return
             }
-            return
-        }
-        let created = NETunnelProviderManager()
-        created.loadFromPreferences { [weak self] error in
-            self?.main.async {
-                if error == nil {
-                    self?.manager = created
+            if self.managerLoading {
+                self.managerLoadCompletions.append(completion)
+                return
+            }
+            self.managerLoading = true
+            let created = NETunnelProviderManager()
+            created.loadFromPreferences { [weak self] error in
+                self?.main.async {
+                    guard let self else {
+                        completion(nil)
+                        return
+                    }
+                    self.managerLoading = false
+                    if error == nil {
+                        self.manager = created
+                    }
+                    let completions = self.managerLoadCompletions
+                    self.managerLoadCompletions.removeAll()
+                    completion(error == nil ? created : nil)
+                    for pending in completions {
+                        pending(error == nil ? created : nil)
+                    }
                 }
-                completion(error == nil ? created : nil)
             }
         }
     }
@@ -276,15 +336,55 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         guard let connection = manager?.connection else { return }
         let active = isActive(connection.status)
         if active {
+            reconnectAttempts = 0
             store.phase = connection.status == .connected ? "connected" : "connecting"
             return
         }
         store.dashboardAddress = ""
         if !store.desiredOn {
             store.phase = "disconnected"
-        } else if connection.status == .disconnected {
-            store.phase = "disconnected"
+            return
         }
+        store.phase = "disconnected"
+        if connection.status == .disconnected {
+            scheduleReconnect()
+        }
+    }
+
+    private func restoreDesiredVPN() {
+        guard store.desiredOn else { return }
+        loadManager { [weak self] manager in
+            guard let self, let manager else { return }
+            self.manager = manager
+            guard !self.isActive(manager.connection.status) else { return }
+            self.reconnectAttempts = 0
+            do {
+                try manager.connection.startVPNTunnel(options: nil)
+            } catch {
+                self.store.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard reconnectAttempts < 3 else { return }
+        reconnectWorkItem?.cancel()
+        reconnectAttempts += 1
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.store.desiredOn,
+                  let manager = self.manager,
+                  manager.connection.status == .disconnected || manager.connection.status == .invalid
+            else { return }
+            do {
+                try manager.connection.startVPNTunnel(options: nil)
+            } catch {
+                self.store.lastError = error.localizedDescription
+                self.store.phase = "disconnected"
+            }
+        }
+        reconnectWorkItem = work
+        main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     private func isActive(_ status: NEVPNStatus) -> Bool {

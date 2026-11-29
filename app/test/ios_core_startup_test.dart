@@ -71,6 +71,27 @@ void main() {
     );
   });
 
+  test('ignores a stale extension address while the VPN is inactive', () {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return switch (call.method) {
+        'isRunning' => false,
+        'vpnActive' => false,
+        'startCore' => null,
+        _ => fail('Unexpected platform call: ${call.method}'),
+      };
+    });
+    return expectLater(
+      IosCore('').connect(),
+      throwsA(
+        isA<CoreUnavailable>().having(
+          (e) => e.problem,
+          'problem',
+          CoreProblem.starting,
+        ),
+      ),
+    );
+  });
+
   test('surfaces a denied VPN permission', () {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'setOn');

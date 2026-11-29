@@ -3,12 +3,14 @@ import Foundation
 import Mobile
 import Network
 import NetworkExtension
+import os
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let stateQueue = DispatchQueue(label: "com.arman.vpn.tunnel.state")
     private let ioQueue = DispatchQueue(label: "com.arman.vpn.tunnel.io")
     private let store = SharedVPNStore.shared
     private let monitorQueue = DispatchQueue(label: "com.arman.vpn.tunnel.network")
+    private let logger = Logger(subsystem: "com.arman.vpn", category: "tunnel")
 
     private var socketPair: [Int32] = [-1, -1]
     private var tunnelSource: DispatchSourceRead?
@@ -24,6 +26,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         options: [String: NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
+        logger.notice("Tunnel start requested")
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?["dataDir"] as? String,
             !dataDir.isEmpty
@@ -49,6 +52,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         with reason: NEProviderStopReason,
         completionHandler: @escaping () -> Void
     ) {
+        logger.notice("Tunnel stop requested: \(reason.rawValue)")
         stateQueue.async { [weak self] in
             guard let self else {
                 completionHandler()
@@ -56,23 +60,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.shutdown(stopCore: true)
             self.store.dashboardAddress = ""
+            self.store.lastError = ""
             self.store.phase = "disconnected"
             completionHandler()
         }
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
-        stateQueue.async { [weak self] in
-            guard let self else {
-                completionHandler()
-                return
-            }
-            self.shutdown(stopCore: false)
-            completionHandler()
-        }
+        logger.notice("Tunnel sleep requested; keeping packet engine running")
+        completionHandler()
     }
 
     override func wake() {
+        logger.notice("Tunnel wake requested")
+        guard !isRunning else { return }
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?["dataDir"] as? String,
             !dataDir.isEmpty
@@ -121,6 +122,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(ArmanError.tunnel("The tunnel provider stopped"))
                 return
             }
+            guard !self.isRunning else {
+                completionHandler(nil)
+                return
+            }
             do {
                 if startCore || !self.coreStarted || !MobileRunning() {
                     if !MobileRunning() {
@@ -145,6 +150,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.store.dashboardAddress = MobileDashboardAddress()
                 self.store.phase = "connected"
                 self.store.lastError = ""
+                self.logger.notice("Tunnel pipeline connected")
                 completionHandler(nil)
             } catch {
                 self.store.lastError = error.localizedDescription
@@ -195,9 +201,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 arman_hev_run(path, libraryFD)
             }
             finished.signal()
-            if result != 0 && self?.isCurrent(generation) == true {
-                self?.store.lastError = "hev-socks5-tunnel exited with code \(result)"
-                self?.fail(ArmanError.tunnel("hev-socks5-tunnel exited with code \(result)"))
+            if self?.isCurrent(generation) == true {
+                let message = result == 0
+                    ? "hev-socks5-tunnel stopped unexpectedly"
+                    : "hev-socks5-tunnel exited with code \(result)"
+                self?.store.lastError = message
+                self?.fail(ArmanError.tunnel(message))
             }
         }
         thread.name = "com.arman.vpn.hev"
@@ -248,7 +257,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let family: sa_family_t = packet.protocolFamily == sa_family_t(AF_INET6)
             ? sa_family_t(AF_INET6)
             : sa_family_t(AF_INET)
-        var prefix = UInt32(family)
+        var prefix = UInt32(family).bigEndian
         var datagram = Data()
         withUnsafeBytes(of: &prefix) { bytes in
             datagram.append(contentsOf: bytes)
@@ -368,12 +377,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func fail(_ error: Error) {
+        logger.error("Tunnel failed: \(error.localizedDescription)")
         stateQueue.async { [weak self] in
             guard let self else { return }
             self.running = false
             self.pumpGeneration += 1
             self.store.lastError = error.localizedDescription
             self.store.phase = "disconnected"
+            self.store.dashboardAddress = ""
             self.cancelTunnelWithError(error)
         }
     }
