@@ -8,6 +8,7 @@ import os
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let stateQueue = DispatchQueue(label: "com.arman.vpn.tunnel.state")
     private let ioQueue = DispatchQueue(label: "com.arman.vpn.tunnel.io")
+    private let hevExitQueue = DispatchQueue(label: "com.arman.vpn.tunnel.hev-exit")
     private let store = SharedVPNStore.shared
     private let monitorQueue = DispatchQueue(label: "com.arman.vpn.tunnel.network")
     private let logger = Logger(subsystem: "com.arman.vpn", category: "tunnel")
@@ -18,15 +19,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var healthTimer: DispatchSourceTimer?
     private var hevThread: Thread?
     private var hevFinished: DispatchSemaphore?
+    private var hevToken: UUID?
     private var running = false
+    private var failing = false
     private var pumpGeneration = 0
+    private var lifecycleGeneration = 0
     private var coreStarted = false
+    private var hevReturned = false
+    private var hevExited = false
 
     override func startTunnel(
         options: [String: NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
         logger.notice("Tunnel start requested")
+        let lifecycle = stateQueue.sync { () -> Int in
+            self.lifecycleGeneration += 1
+            self.running = false
+            self.failing = false
+            return self.lifecycleGeneration
+        }
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?["dataDir"] as? String,
             !dataDir.isEmpty
@@ -40,11 +52,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(ArmanError.tunnel("The tunnel provider stopped"))
                 return
             }
+            guard self.isLifecycleCurrent(lifecycle) else {
+                completionHandler(ArmanError.tunnel("The tunnel start was cancelled"))
+                return
+            }
             if let error {
                 self.finish(completionHandler, error)
                 return
             }
-            self.startPipeline(dataDir: dataDir, startCore: true, completionHandler)
+            self.startPipeline(
+                dataDir: dataDir,
+                startCore: true,
+                lifecycle: lifecycle,
+                completionHandler
+            )
         }
     }
 
@@ -53,7 +74,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler: @escaping () -> Void
     ) {
         logger.notice("Tunnel stop requested: \(reason.rawValue)")
-        stateQueue.async { [weak self] in
+        stateQueue.sync {
+            self.lifecycleGeneration += 1
+            self.running = false
+            self.pumpGeneration += 1
+        }
+        worker.async { [weak self] in
             guard let self else {
                 completionHandler()
                 return
@@ -80,7 +106,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else {
             return
         }
-        startPipeline(dataDir: dataDir, startCore: false) { _ in }
+        let lifecycle = stateQueue.sync { self.lifecycleGeneration }
+        startPipeline(dataDir: dataDir, startCore: false, lifecycle: lifecycle) { _ in }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -115,6 +142,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func startPipeline(
         dataDir: String,
         startCore: Bool,
+        lifecycle: Int,
         _ completionHandler: @escaping (Error?) -> Void
     ) {
         worker.async { [weak self] in
@@ -122,11 +150,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(ArmanError.tunnel("The tunnel provider stopped"))
                 return
             }
+            guard self.isLifecycleCurrent(lifecycle) else {
+                completionHandler(ArmanError.tunnel("The tunnel start was cancelled"))
+                return
+            }
             guard !self.isRunning else {
                 completionHandler(nil)
                 return
             }
             do {
+                guard self.hevThread == nil else {
+                    throw ArmanError.tunnel("The previous packet engine is still stopping")
+                }
                 if startCore || !self.coreStarted || !MobileRunning() {
                     if !MobileRunning() {
                         try MobileCore.start(dataDir: dataDir, on: true)
@@ -134,36 +169,51 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.coreStarted = true
                 }
                 MobileConnect()
-                try self.waitForDashboard(dataDir: dataDir)
+                try self.waitForDashboard(dataDir: dataDir, lifecycle: lifecycle)
+                guard self.isLifecycleCurrent(lifecycle) else {
+                    throw ArmanError.tunnel("The tunnel start was cancelled")
+                }
                 var tunError: NSError?
                 let configPath = MobileTunConfig(1500, &tunError)
                 if let tunError { throw tunError }
                 try self.openSocketPair()
-                let generation = self.stateQueue.sync { () -> Int in
+                let generation = self.stateQueue.sync { () -> Int? in
+                    guard self.lifecycleGeneration == lifecycle else { return nil }
                     self.running = true
                     self.pumpGeneration += 1
                     return self.pumpGeneration
                 }
+                guard let generation else {
+                    throw ArmanError.tunnel("The tunnel start was cancelled")
+                }
                 try self.startHev(configPath: configPath, generation: generation)
                 self.startPacketPump(generation: generation)
                 self.startPathMonitor()
+                guard self.isLifecycleCurrent(lifecycle) else {
+                    throw ArmanError.tunnel("The tunnel start was cancelled")
+                }
                 self.store.dashboardAddress = MobileDashboardAddress()
                 self.store.phase = "connected"
                 self.store.lastError = ""
                 self.logger.notice("Tunnel pipeline connected")
                 completionHandler(nil)
             } catch {
-                self.store.lastError = error.localizedDescription
-                self.fail(error)
+                if self.isLifecycleCurrent(lifecycle) {
+                    self.store.lastError = error.localizedDescription
+                    self.fail(error)
+                }
                 completionHandler(error)
             }
         }
     }
 
-    private func waitForDashboard(dataDir: String) throws {
+    private func waitForDashboard(dataDir: String, lifecycle: Int) throws {
         let tokenURL = URL(fileURLWithPath: dataDir)
             .appendingPathComponent("local-api.token")
         for _ in 0..<300 {
+            guard isLifecycleCurrent(lifecycle) else {
+                throw ArmanError.tunnel("The tunnel start was cancelled")
+            }
             if !MobileDashboardAddress().isEmpty && FileManager.default.fileExists(atPath: tokenURL.path) {
                 return
             }
@@ -195,18 +245,43 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func startHev(configPath: String, generation: Int) throws {
         let libraryFD = socketPair[0]
         let finished = DispatchSemaphore(value: 0)
+        let token = UUID()
+        hevReturned = false
+        hevExited = false
+        hevToken = token
         hevFinished = finished
         let thread = Thread { [weak self] in
             let result = configPath.withCString { path in
                 arman_hev_run(path, libraryFD)
             }
-            finished.signal()
-            if self?.isCurrent(generation) == true {
+            if let self {
+                self.stateQueue.sync {
+                    self.hevReturned = true
+                    if self.socketPair[0] == libraryFD {
+                        self.socketPair[0] = -1
+                    }
+                }
+            }
+            close(libraryFD)
+            guard let self else {
+                finished.signal()
+                return
+            }
+            self.hevExitQueue.async {
                 let message = result == 0
                     ? "hev-socks5-tunnel stopped unexpectedly"
                     : "hev-socks5-tunnel exited with code \(result)"
-                self?.store.lastError = message
-                self?.fail(ArmanError.tunnel(message))
+                self.fail(ArmanError.tunnel(message), generation: generation)
+                self.stateQueue.sync {
+                    self.hevExited = true
+                }
+                finished.signal()
+                self.worker.async { [weak self] in
+                    guard let self, self.hevToken == token else { return }
+                    self.hevThread = nil
+                    self.hevFinished = nil
+                    self.hevToken = nil
+                }
             }
         }
         thread.name = "com.arman.vpn.hev"
@@ -223,9 +298,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         )
         source.setEventHandler { [weak self] in
             self?.drainTunnelPackets(generation: generation, fileDescriptor: fileDescriptor)
-        }
-        source.setCancelHandler { [weak self] in
-            self?.closeTunnelSocket(fileDescriptor)
         }
         tunnelSource = source
         source.resume()
@@ -333,26 +405,56 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func shutdown(stopCore: Bool) {
-        running = false
-        pumpGeneration += 1
+        stateQueue.sync {
+            self.running = false
+            self.pumpGeneration += 1
+        }
         pathMonitor?.cancel()
         pathMonitor = nil
         healthTimer?.cancel()
         healthTimer = nil
-        tunnelSource?.cancel()
+        let source = tunnelSource
         tunnelSource = nil
-
-        if socketPair[1] >= 0 {
-            Darwin.shutdown(socketPair[1], SHUT_RDWR)
+        let packetFD = stateQueue.sync { () -> Int32 in
+            let fileDescriptor = self.socketPair[1]
+            self.socketPair[1] = -1
+            return fileDescriptor
         }
-        if hevThread != nil {
-            arman_hev_quit()
-            if let finished = hevFinished {
-                _ = finished.wait(timeout: .now() + 2)
+        if packetFD >= 0 {
+            Darwin.shutdown(packetFD, SHUT_RDWR)
+            if source != nil {
+                ioQueue.sync {
+                    close(packetFD)
+                }
+            } else {
+                close(packetFD)
             }
         }
-        hevFinished = nil
-        hevThread = nil
+        source?.cancel()
+
+        let hevState = stateQueue.sync { () -> (Bool, Bool, Bool) in
+            (self.hevThread != nil, !self.hevExited, self.hevReturned)
+        }
+        var hevStopped = true
+        if hevState.0 && hevState.1 {
+            if !hevState.2 {
+                arman_hev_quit()
+            }
+            if let finished = hevFinished,
+               finished.wait(timeout: .now() + 2) != .success {
+                hevStopped = false
+                stateQueue.sync {
+                    if self.socketPair[0] >= 0 {
+                        self.socketPair[0] = -1
+                    }
+                }
+            }
+        }
+        if hevStopped {
+            hevFinished = nil
+            hevThread = nil
+            hevToken = nil
+        }
         closeSocketPair()
         MobileStopTun()
         if stopCore {
@@ -368,23 +470,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func closeTunnelSocket(_ fileDescriptor: Int32) {
-        stateQueue.sync {
-            guard socketPair[1] == fileDescriptor else { return }
-            close(fileDescriptor)
-            socketPair[1] = -1
-        }
-    }
-
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error, generation: Int? = nil) {
         logger.error("Tunnel failed: \(error.localizedDescription)")
-        stateQueue.async { [weak self] in
-            guard let self else { return }
+        let accepted = stateQueue.sync { () -> Bool in
+            if let generation, self.pumpGeneration != generation { return false }
+            guard !self.failing else { return false }
+            self.failing = true
+            self.lifecycleGeneration += 1
             self.running = false
             self.pumpGeneration += 1
             self.store.lastError = error.localizedDescription
             self.store.phase = "disconnected"
             self.store.dashboardAddress = ""
+            return true
+        }
+        guard accepted else { return }
+        worker.async { [weak self] in
+            guard let self else { return }
+            self.shutdown(stopCore: true)
             self.cancelTunnelWithError(error)
         }
     }
@@ -400,6 +503,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private var isRunning: Bool {
         stateQueue.sync { running }
+    }
+
+    private func isLifecycleCurrent(_ lifecycle: Int) -> Bool {
+        stateQueue.sync { lifecycleGeneration == lifecycle }
     }
 
     private func isCurrent(_ generation: Int) -> Bool {
