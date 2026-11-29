@@ -108,6 +108,10 @@ jobs:
         if: ${{ !inputs.signed }}
         run: flutter build ios --release --no-codesign --dart-define=IOS_VPN_MODE=paid
 
+      - name: Embed entitlements for company re-signing
+        if: ${{ !inputs.signed }}
+        run: bash ios/scripts/embed_entitlements.sh
+
       - name: Package unsigned IPA
         if: ${{ !inputs.signed }}
         run: |
