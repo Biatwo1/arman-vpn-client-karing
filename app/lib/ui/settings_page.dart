@@ -142,11 +142,13 @@ bool settingOnThisPlatform(AppLocalizations l, String name) {
   final androidOnly = {
     l.showAppModeSwitch,
     l.speedInNotification,
-    l.connectionMode,
     l.bypassApps,
   };
+  final iosOnly = {l.iosTun, l.routingMode};
   if (!computer && computerOnly.contains(name)) return false;
   if (!Platform.isAndroid && androidOnly.contains(name)) return false;
+  if (Platform.isAndroid && name == l.connectionMode) return false;
+  if (!Platform.isIOS && iosOnly.contains(name)) return false;
   return true;
 }
 
@@ -193,8 +195,11 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
   (SettingsSection.routing, l.bypassApps),
+  (SettingsSection.routing, l.connectionMode),
   (SettingsSection.routing, l.directRules),
+  (SettingsSection.routing, l.iosTun),
   (SettingsSection.routing, l.region),
+  (SettingsSection.routing, l.routingMode),
   (SettingsSection.routing, l.removeTunService),
   (SettingsSection.routing, l.resolveDomains),
   (SettingsSection.routing, l.routingDirect),
@@ -1045,6 +1050,20 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<bool> _setRoutingMode(String mode) {
+    final split = mode == 'split';
+    final region = _str(['routing', 'region']);
+    final locale = WidgetsBinding.instance.platformDispatcher.locale;
+    final language = widget.settings.language.isEmpty
+        ? AppSettings.languageFor(locale)
+        : widget.settings.language;
+    final suggested = AppSettings.suggestedRegion(language, locale.countryCode);
+    return _save({
+      ['routing', 'enabled']: split,
+      if (split && region.isEmpty) ['routing', 'region']: suggested,
+    });
+  }
+
   Widget _routing(AppLocalizations l) {
     final on = _bool(['routing', 'enabled']);
     final region = _str(['routing', 'region']);
@@ -1053,6 +1072,38 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (Platform.isIOS) ...[
+          Panel(
+            title: l.connectionMode,
+            icon: Icons.vpn_lock_rounded,
+            child: Column(
+              children: [
+                _Row(
+                  icon: Icons.vpn_lock_rounded,
+                  label: l.iosTun,
+                  value: l.iosTunHint,
+                  child: Switch(
+                    value: _core.status?.proxyOn ?? false,
+                    onChanged: _saving || _core.switchingProxy
+                        ? null
+                        : (v) => runShowingErrors(context, () => _core.setOn(v)),
+                  ),
+                ),
+                _Choice<String>(
+                  icon: Icons.alt_route_rounded,
+                  title: l.routingMode,
+                  value: on ? 'split' : 'global',
+                  onChanged: _saving ? null : _setRoutingMode,
+                  options: [
+                    ('global', l.routingGlobal, null),
+                    ('split', l.routingSplit, null),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Panel(
           title: l.sectionRouting,
           icon: Icons.alt_route_rounded,

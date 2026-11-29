@@ -356,25 +356,59 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                 return
             }
             self.managerLoading = true
-            let created = NETunnelProviderManager()
-            created.loadFromPreferences { [weak self] error in
-                let loaded = error == nil ? created : nil
+            NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
                 DispatchQueue.main.async {
                     guard let self else {
-                        completion(loaded)
+                        completion(nil)
                         return
                     }
-                    self.managerLoading = false
-                    if let loaded {
-                        self.manager = loaded
+                    guard error == nil, let managers else {
+                        self.finishManagerLoad(nil, completion: completion)
+                        return
                     }
-                    let completions = self.managerLoadCompletions
-                    self.managerLoadCompletions.removeAll()
-                    completion(loaded)
-                    for pending in completions {
-                        pending(loaded)
+                    let tunnelID = ArmanConfig.tunnelBundleIdentifier
+                    let matching = managers.filter {
+                        ($0.protocolConfiguration as? NETunnelProviderProtocol)?
+                            .providerBundleIdentifier == tunnelID
+                    }
+                    let selected = matching.first(where: { self.isActive($0.connection.status) })
+                        ?? matching.first(where: { $0.isEnabled })
+                        ?? matching.first
+                        ?? NETunnelProviderManager()
+                    let duplicates = matching.filter { $0 !== selected }
+                    self.removeManagers(duplicates) {
+                        self.manager = selected
+                        self.finishManagerLoad(selected, completion: completion)
                     }
                 }
+            }
+        }
+    }
+
+    private func finishManagerLoad(
+        _ manager: NETunnelProviderManager?,
+        completion: @escaping (NETunnelProviderManager?) -> Void
+    ) {
+        managerLoading = false
+        let completions = managerLoadCompletions
+        managerLoadCompletions.removeAll()
+        completion(manager)
+        for pending in completions {
+            pending(manager)
+        }
+    }
+
+    private func removeManagers(
+        _ managers: [NETunnelProviderManager],
+        completion: @escaping () -> Void
+    ) {
+        guard let first = managers.first else {
+            completion()
+            return
+        }
+        first.removeFromPreferences { _ in
+            self.main.async {
+                self.removeManagers(Array(managers.dropFirst()), completion: completion)
             }
         }
     }

@@ -507,6 +507,28 @@ class AppLocalizationsRu extends AppLocalizations {
   String get sectionRouting => 'Маршрутизация';
 
   @override
+  String get routingMode => 'Routing mode';
+
+  @override
+  String get routingGlobal => 'Global';
+
+  @override
+  String get routingGlobalHint => 'All traffic goes through the VPN.';
+
+  @override
+  String get routingSplit => 'Split routing';
+
+  @override
+  String get routingSplitHint =>
+      'Matching rules connect directly; everything else uses the VPN.';
+
+  @override
+  String get iosTun => 'TUN (VPN)';
+
+  @override
+  String get iosTunHint => 'iOS Packet Tunnel carries traffic for all apps.';
+
+  @override
   String get routingDirect => 'Прямое подключение к местным сайтам';
 
   @override

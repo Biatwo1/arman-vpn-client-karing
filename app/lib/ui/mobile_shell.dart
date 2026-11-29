@@ -111,6 +111,14 @@ class _MobileShellState extends State<MobileShell> {
         section: SettingsSection.upstreamProxy,
       ),
     );
+    void openRouting() => _push(
+      l.sectionRouting,
+      () => SettingsPage(
+        core: core,
+        settings: settings,
+        section: SettingsSection.routing,
+      ),
+    );
     final page =
         widget.noCore ??
         (_tab == 0
@@ -121,6 +129,7 @@ class _MobileShellState extends State<MobileShell> {
                 onOpenAccounts: openAccounts,
                 onOpenConnection: openConnection,
                 onOpenUpstreamProxy: openUpstreamProxy,
+                onOpenRouting: openRouting,
                 phone: true,
               )
             : _readable(

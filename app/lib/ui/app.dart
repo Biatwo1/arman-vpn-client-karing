@@ -250,6 +250,10 @@ class _ShellState extends State<Shell> {
                         _page = _Page.settings;
                         _settingsOpening = SettingsSection.upstreamProxy;
                       }),
+                      onOpenRouting: () => setState(() {
+                        _page = _Page.settings;
+                        _settingsOpening = SettingsSection.routing;
+                      }),
                     ),
                     _Page.servers => ServersPage(
                       core: core,

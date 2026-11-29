@@ -490,6 +490,27 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sectionRouting => '分流';
 
   @override
+  String get routingMode => '分流模式';
+
+  @override
+  String get routingGlobal => '全局';
+
+  @override
+  String get routingGlobalHint => '所有流量都通过 VPN。';
+
+  @override
+  String get routingSplit => '分流';
+
+  @override
+  String get routingSplitHint => '命中规则的流量直连，其余流量通过 VPN。';
+
+  @override
+  String get iosTun => 'TUN（VPN）';
+
+  @override
+  String get iosTunHint => 'iOS 使用系统 Packet Tunnel 承载所有应用流量。';
+
+  @override
   String get routingDirect => '本地网站直连';
 
   @override
@@ -2260,6 +2281,27 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get sectionRouting => '分流';
+
+  @override
+  String get routingMode => '分流模式';
+
+  @override
+  String get routingGlobal => '全域';
+
+  @override
+  String get routingGlobalHint => '所有流量都透過 VPN。';
+
+  @override
+  String get routingSplit => '分流';
+
+  @override
+  String get routingSplitHint => '符合規則的流量直連，其餘流量透過 VPN。';
+
+  @override
+  String get iosTun => 'TUN（VPN）';
+
+  @override
+  String get iosTunHint => 'iOS 使用系統 Packet Tunnel 承載所有應用程式流量。';
 
   @override
   String get routingDirect => '本地網站直接連線';

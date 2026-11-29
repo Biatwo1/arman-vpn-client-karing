@@ -33,6 +33,7 @@ class OverviewPage extends StatelessWidget {
     this.onOpenAccounts,
     this.onOpenConnection,
     this.onOpenUpstreamProxy,
+    this.onOpenRouting,
     this.phone = false,
   });
 
@@ -50,13 +51,26 @@ class OverviewPage extends StatelessWidget {
   /// Opens the connection settings, when Mozilla's servers are blocked.
   final VoidCallback? onOpenConnection;
   final VoidCallback? onOpenUpstreamProxy;
+  final VoidCallback? onOpenRouting;
 
   @override
   Widget build(BuildContext context) {
     final status = core.status!;
     final showIp = settings.showPublicIp;
+    final Widget home;
     if (phone) {
-      return _PhoneHome(
+      home = _PhoneHome(
+        core: core,
+        status: status,
+        showIp: showIp,
+        settings: settings,
+        onOpenServers: onOpenServers,
+        onOpenAccounts: onOpenAccounts,
+        onOpenConnection: onOpenConnection,
+        onOpenUpstreamProxy: onOpenUpstreamProxy,
+      );
+    } else {
+      home = _DesktopHome(
         core: core,
         status: status,
         showIp: showIp,
@@ -67,15 +81,22 @@ class OverviewPage extends StatelessWidget {
         onOpenUpstreamProxy: onOpenUpstreamProxy,
       );
     }
-    return _DesktopHome(
-      core: core,
-      status: status,
-      showIp: showIp,
-      settings: settings,
-      onOpenServers: onOpenServers,
-      onOpenAccounts: onOpenAccounts,
-      onOpenConnection: onOpenConnection,
-      onOpenUpstreamProxy: onOpenUpstreamProxy,
+    if (!Platform.isIOS) return home;
+    final l = AppLocalizations.of(context);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Center(
+            child: ActionChip(
+              avatar: const Icon(Icons.vpn_lock_rounded, size: 18),
+              label: Text('${l.modeVpn} · TUN · ${l.routingGlobal} / ${l.routingSplit}'),
+              onPressed: onOpenRouting,
+            ),
+          ),
+        ),
+        Expanded(child: home),
+      ],
     );
   }
 }

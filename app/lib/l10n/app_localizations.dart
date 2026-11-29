@@ -957,6 +957,48 @@ abstract class AppLocalizations {
   /// **'Routing'**
   String get sectionRouting;
 
+  /// No description provided for @routingMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Routing mode'**
+  String get routingMode;
+
+  /// No description provided for @routingGlobal.
+  ///
+  /// In en, this message translates to:
+  /// **'Global'**
+  String get routingGlobal;
+
+  /// No description provided for @routingGlobalHint.
+  ///
+  /// In en, this message translates to:
+  /// **'All traffic goes through the VPN.'**
+  String get routingGlobalHint;
+
+  /// No description provided for @routingSplit.
+  ///
+  /// In en, this message translates to:
+  /// **'Split routing'**
+  String get routingSplit;
+
+  /// No description provided for @routingSplitHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Matching rules connect directly; everything else uses the VPN.'**
+  String get routingSplitHint;
+
+  /// No description provided for @iosTun.
+  ///
+  /// In en, this message translates to:
+  /// **'TUN (VPN)'**
+  String get iosTun;
+
+  /// No description provided for @iosTunHint.
+  ///
+  /// In en, this message translates to:
+  /// **'iOS Packet Tunnel carries traffic for all apps.'**
+  String get iosTunHint;
+
   /// No description provided for @routingDirect.
   ///
   /// In en, this message translates to:
