@@ -141,6 +141,7 @@ runner.dependencies << dependency
 extension_embed_app = copy_phase(runner, "Embed App Extensions", "13")
 build_file = extension_embed_app.add_file_reference(extension.product_reference, true)
 build_file.settings = { "ATTRIBUTES" => ["CodeSignOnCopy"] }
+runner.build_phases.delete(extension_embed_app)
 runner.build_phases.insert(0, extension_embed_app)
 
 project.save
