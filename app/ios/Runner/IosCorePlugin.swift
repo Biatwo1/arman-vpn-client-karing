@@ -139,18 +139,18 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
             store.phase = "connecting"
             store.lastError = ""
 
-            let protocol = NETunnelProviderProtocol()
-            protocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
-            protocol.serverAddress = "Arman VPN"
+            let tunnelProtocol = NETunnelProviderProtocol()
+            tunnelProtocol.providerBundleIdentifier = ArmanConfig.tunnelBundleIdentifier
+            tunnelProtocol.serverAddress = "Arman VPN"
             do {
-                protocol.providerConfiguration = [
+                tunnelProtocol.providerConfiguration = [
                     "dataDir": try ArmanConfig.dataDirectory().path,
                 ]
             } catch {
                 result(FlutterError(code: "vpn_configuration", message: error.localizedDescription, details: nil))
                 return
             }
-            manager.protocolConfiguration = protocol
+            manager.protocolConfiguration = tunnelProtocol
             manager.isEnabled = true
             manager.isOnDemandEnabled = false
             manager.saveToPreferences { error in
