@@ -141,7 +141,7 @@ proxy.container_portal = project.root_object.uuid
 proxy.proxy_type = "1"
 proxy.remote_global_id_string = extension.uuid
 proxy.remote_info = "ArmanTunnel"
-dependency.targetProxy = proxy
+dependency.target_proxy = proxy
 runner.dependencies << dependency
 
 extension_embed_app = copy_phase(runner, "Embed App Extensions", "13")
