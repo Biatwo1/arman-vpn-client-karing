@@ -12,6 +12,7 @@ import 'core/updates.dart';
 import 'core/core_process.dart';
 import 'core/ports.dart';
 import 'karing/karing_app.dart';
+import 'ios_bootstrap.dart';
 import 'core/tun_service.dart';
 import 'desktop/desktop_integration.dart';
 import 'ui/app.dart';
@@ -123,20 +124,5 @@ Future<void> runIOS() async {
       systemNavigationBarColor: Colors.transparent,
     ),
   );
-  final dataDir = await IosCore.dataDir();
-  final settings = await AppSettings.load(dataDir);
-  if (settings.firstRun) {
-    settings.firstRunRegion = AppSettings.regionForCountries([
-      WidgetsBinding.instance.platformDispatcher.locale.countryCode,
-    ]);
-  }
-  final core = CoreController(IosCore(dataDir).connect, turnOn: IosCore.setOn)
-    ..start();
-  AppLifecycleListener(
-    onResume: core.retryNow,
-    onShow: () => core.onScreen = true,
-    onHide: () => core.onScreen = false,
-  );
-  Updates.start(core, settings);
-  runApp(VpnApp(core: core, settings: settings));
+  runApp(const IosBootstrap());
 }

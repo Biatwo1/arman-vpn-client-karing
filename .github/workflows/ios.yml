@@ -78,6 +78,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/icon-venv"
           "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet Pillow
 
+      - name: Analyze and test startup paths
+        run: |
+          flutter analyze --no-pub
+          flutter test --no-pub test/ios_bootstrap_test.dart test/karing_config_test.dart test/karing_app_test.dart
+
       - name: Build Go core
         working-directory: core
         run: |
