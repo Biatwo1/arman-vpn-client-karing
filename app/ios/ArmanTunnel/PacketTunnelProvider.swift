@@ -21,7 +21,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var coreStarted = false
 
     override func startTunnel(
-        options: [String: Any]?,
+        options: [String: NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
@@ -61,27 +61,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    override func sleepTunnel(completionHandler: @escaping () -> Void) {
+    override func sleep(completionHandler: @escaping () -> Void) {
         stateQueue.async { [weak self] in
             guard let self else {
                 completionHandler()
                 return
             }
             self.shutdown(stopCore: false)
-            self.setPendingTunnelRestart()
             completionHandler()
         }
     }
 
-    override func wakeTunnel(completionHandler: @escaping () -> Void) {
+    override func wake() {
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?["dataDir"] as? String,
             !dataDir.isEmpty
         else {
-            completionHandler(ArmanError.configuration("Missing shared data directory"))
             return
         }
-        startPipeline(dataDir: dataDir, startCore: false, completionHandler)
+        startPipeline(dataDir: dataDir, startCore: false) { _ in }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -104,7 +102,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             addresses: ["fdfe:dcba:9876::1"],
             networkPrefixLengths: [126]
         )
-        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", networkPrefixLengths: 0)]
+        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
         ipv6.excludedRoutes = []
         settings.ipv6Settings = ipv6
 
@@ -132,7 +130,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 MobileConnect()
                 try self.waitForDashboard(dataDir: dataDir)
-                let configPath = try MobileTunConfig(1500)
+                var tunError: NSError?
+                let configPath = MobileTunConfig(1500, &tunError)
+                if let tunError { throw tunError }
                 try self.openSocketPair()
                 let generation = self.stateQueue.sync { () -> Int in
                     self.running = true
@@ -176,7 +176,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         for fd in fds {
             var nonblocking: Int32 = 1
-            if ioctl(fd, FIONBIO, &nonblocking) != 0 {
+            let fionbio = Int32(bitPattern: 0x8004667e)
+            if ioctl(fd, fionbio, &nonblocking) != 0 {
                 close(fds[0])
                 close(fds[1])
                 throw ArmanError.tunnel("Could not make the packet socket non-blocking")
@@ -285,10 +286,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if count <= 0 { return }
             guard count > MemoryLayout<UInt32>.size else { continue }
             let prefix = buffer.load(as: UInt32.self)
-            let family = sa_family_t(ntohl(prefix))
+            let family = sa_family_t(UInt32(bigEndian: prefix))
             let data = Data(bytes: buffer.advanced(by: MemoryLayout<UInt32>.size), count: count - MemoryLayout<UInt32>.size)
             let packet = NEPacket(data: data, protocolFamily: family)
-            packetFlow.writePackets([packet], withProtocolFamilies: [family])
+            packetFlow.writePackets([packet], withProtocols: [family])
         }
     }
 

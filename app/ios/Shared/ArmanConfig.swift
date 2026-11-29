@@ -3,7 +3,10 @@ import Mobile
 
 enum MobileCore {
     static func start(dataDir: String, on: Bool) throws {
-        guard try MobileStart(dataDir, on) else {
+        var startError: NSError?
+        let started = MobileStart(dataDir, on, &startError)
+        if let startError { throw startError }
+        guard started else {
             let message = MobileLastError().isEmpty ? "The core could not start" : MobileLastError()
             throw ArmanError.core(message)
         }
