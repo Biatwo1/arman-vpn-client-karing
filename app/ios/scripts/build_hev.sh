@@ -73,12 +73,10 @@ build_slice() {
 
 build_slice iphoneos arm64-apple-ios15.0
 build_slice iphonesimulator arm64-apple-ios15.0-simulator
-build_slice iphonesimulator x86_64-apple-ios15.0-simulator
 
 xcodebuild -create-xcframework \
   -library "$BUILD/iphoneos-arm64/libhev-socks5-tunnel.a" -headers "$HEADERS" \
   -library "$BUILD/iphonesimulator-arm64/libhev-socks5-tunnel.a" -headers "$HEADERS" \
-  -library "$BUILD/iphonesimulator-x86_64/libhev-socks5-tunnel.a" -headers "$HEADERS" \
   -output "$OUT/libhev-socks5-tunnel.xcframework"
 
 rm -rf "$HEADERS"
