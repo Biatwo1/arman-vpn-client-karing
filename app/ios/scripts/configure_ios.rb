@@ -156,7 +156,8 @@ end
 if thin_binary
   phases = runner.build_phases
   embed_phases = phases.select do |phase|
-    phase.isa == "PBXCopyFilesBuildPhase" && ["10", "13"].include?(phase.dst_subfolder_spec)
+    phase.isa == "PBXCopyFilesBuildPhase" &&
+      ["Embed Frameworks", "Embed Arman Frameworks", "Embed App Extensions"].include?(phase.name)
   end
   embed_phases.each { |phase| phases.delete(phase) }
   index = phases.index(thin_binary)
