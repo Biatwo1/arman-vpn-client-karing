@@ -138,9 +138,9 @@ dependency.name = "ArmanTunnel"
 dependency.target = extension
 proxy = project.new(Xcodeproj::Project::Object::PBXContainerItemProxy)
 proxy.container_portal = project.root_object.uuid
-proxy.proxyType = "1"
-proxy.remoteGlobalIDString = extension.uuid
-proxy.remoteInfo = "ArmanTunnel"
+proxy.proxy_type = "1"
+proxy.remote_global_id_string = extension.uuid
+proxy.remote_info = "ArmanTunnel"
 dependency.targetProxy = proxy
 runner.dependencies << dependency
 
