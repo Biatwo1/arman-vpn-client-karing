@@ -176,7 +176,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         for fd in fds {
             var nonblocking: Int32 = 1
-            let fionbio = Int32(bitPattern: 0x8004667e)
+            let fionbio = UInt(0x8004667e)
             if ioctl(fd, fionbio, &nonblocking) != 0 {
                 close(fds[0])
                 close(fds[1])
@@ -289,7 +289,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let family = sa_family_t(UInt32(bigEndian: prefix))
             let data = Data(bytes: buffer.advanced(by: MemoryLayout<UInt32>.size), count: count - MemoryLayout<UInt32>.size)
             let packet = NEPacket(data: data, protocolFamily: family)
-            packetFlow.writePackets([packet], withProtocols: [family])
+            packetFlow.writePacketObjects([packet])
         }
     }
 
