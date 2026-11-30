@@ -6,6 +6,7 @@ import 'package:arman_vpn/core/models.dart';
 /// A core whose next [failNext] reads fail as if the connection dropped.
 class _FlakyApi implements CoreApi {
   int failNext = 0;
+  bool closed = false;
 
   @override
   Future<CoreStatus> status() async {
@@ -22,7 +23,9 @@ class _FlakyApi implements CoreApi {
   Future<AccountList> accounts() async => AccountList.fromJson({});
 
   @override
-  void close() {}
+  void close() {
+    closed = true;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -186,6 +189,27 @@ void main() {
     expect(core.unavailable?.problem, CoreProblem.notAnswering);
     await core.refresh();
     expect(core.unavailable, isNull, reason: 'it answers again');
+    core.dispose();
+  });
+
+  test('a failed phone VPN handoff closes the old core client', () async {
+    final first = _FlakyApi();
+    final second = _FlakyApi();
+    var connections = 0;
+    final core = CoreController(
+      () async => ++connections == 1 ? first : second,
+      turnOn: (_) async => throw StateError('VPN failed'),
+      pollInterval: const Duration(hours: 1),
+    );
+    await core.refresh();
+    expect(core.api, same(first));
+
+    await expectLater(core.setOn(true), throwsStateError);
+    expect(first.closed, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(connections, 2);
+    expect(core.api, same(second));
+    expect(second.closed, isFalse);
     core.dispose();
   });
 }
