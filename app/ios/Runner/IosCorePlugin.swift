@@ -546,7 +546,8 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     }
 
     private func requestProviderStatus(_ connection: NEVPNConnection) {
-        connection.sendProviderMessage(Data("status".utf8)) { [weak self] response in
+        guard let session = connection as? NETunnelProviderSession else { return }
+        session.sendProviderMessage(Data("status".utf8)) { [weak self] response in
             guard let self,
                   let response,
                   let address = String(data: response, encoding: .utf8),
