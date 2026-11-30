@@ -86,6 +86,10 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub test/ios_bootstrap_test.dart test/ios_core_startup_test.dart test/core_controller_test.dart test/settings_search_test.dart --timeout 30s --reporter expanded
 
+      - name: Test Go core
+        working-directory: core
+        run: go test ./...
+
       - name: Build Go core
         working-directory: core
         run: |

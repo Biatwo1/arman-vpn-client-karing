@@ -5,14 +5,18 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 )
 
-// defaultTunnelWriteBufSize is one HTTP/2 flow-control window: the transport
-// takes the request body no faster than the window grants, so a larger
-// buffer does not raise the speed and costs memory per tunnel.
-const defaultTunnelWriteBufSize = 64 << 10
+// Smaller iOS buffers leave headroom below the packet-tunnel memory limit.
+func tunnelWriteBufSize(goos string) int {
+	if goos == "ios" {
+		return 16 << 10
+	}
+	return 64 << 10
+}
 
 var errTunnelDeadline = errors.New("deadlines are not supported for HTTP CONNECT tunnel streams")
 
@@ -34,7 +38,7 @@ type tunnelWriteBuffer struct {
 
 func newTunnelWriteBuffer(size int) *tunnelWriteBuffer {
 	if size < 1 {
-		size = defaultTunnelWriteBufSize
+		size = tunnelWriteBufSize(runtime.GOOS)
 	}
 	b := &tunnelWriteBuffer{buf: make([]byte, size)}
 	b.notEmpty = sync.NewCond(&b.mu)

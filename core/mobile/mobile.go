@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,12 @@ const (
 // the VPN's rule takes a place until tunUDPIdleTimeout, and an app sending to
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
+
+// ConfigureTunnelMemory leaves Go runtime headroom below iOS's 50 MiB limit.
+func ConfigureTunnelMemory() {
+	debug.SetMemoryLimit(24 << 20)
+	debug.SetGCPercent(20)
+}
 
 // Start runs the daemon with its data in dataDir (created when missing),
 // with the proxy on or off (SetOn). It returns once the daemon is started;
@@ -128,18 +135,38 @@ func Start(dataDir string, on bool) error {
 	return nil
 }
 
-// Stop shuts the daemon down and waits for it (bounded by the daemon).
-func Stop() {
+// Stop shuts the daemon down and waits for it for a bounded time.
+func Stop() bool {
 	StopTun()
 	mu.Lock()
 	d, finished := running, done
-	running, done = nil, nil
 	mu.Unlock()
 	if d == nil {
-		return
+		return true
 	}
 	d.Shutdown()
-	<-finished
+	select {
+	case <-finished:
+		mu.Lock()
+		if running == d {
+			running, done = nil, nil
+		}
+		mu.Unlock()
+		return true
+	case <-time.After(time.Second):
+		logx.Error("the core did not stop in time")
+		return false
+	}
+}
+
+// RetryNow clears transient upstream backoff after the phone wakes.
+func RetryNow() {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.RetryNow()
+	}
 }
 
 // SetOn turns the proxy on or off; the daemon and its API keep running.
@@ -357,16 +384,7 @@ func tun2socksConfig(mtu int32, listener, user, password string) (string, error)
 		return "", err
 	}
 	network, netmask := tun.FakeNet()
-	sessions := tunMaxSessions
-	cacheSize := 10000
-	iosLimits := ""
-	if runtime.GOOS == "ios" {
-		// Packet-tunnel extensions have a much tighter memory budget than
-		// Android's service. Keep enough headroom for the Go core and lwIP.
-		sessions = 300
-		cacheSize = 2048
-		iosLimits = "  task-stack-size: 32768\n  tcp-buffer-size: 32768\n"
-	}
+	sessions, cacheSize, iosLimits := tunLimits(runtime.GOOS)
 	return fmt.Sprintf(`tunnel:
   mtu: %d
 socks5:
@@ -388,4 +406,11 @@ misc:
   udp-read-write-timeout: %d
   max-session-count: %d
 `, mtu, host, port, user, password, network, netmask, cacheSize, iosLimits, tunConnectTimeout, tunIdleTimeout, tunUDPIdleTimeout, sessions), nil
+}
+
+func tunLimits(goos string) (sessions, cacheSize int, iosLimits string) {
+	if goos == "ios" {
+		return 192, 1024, "  task-stack-size: 32768\n  tcp-buffer-size: 16384\n"
+	}
+	return tunMaxSessions, 10000, ""
 }

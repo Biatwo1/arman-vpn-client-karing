@@ -141,13 +141,17 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
             let ownerToken = self.store.tunnelCoreToken
             let tunnelMayOwnCore = !ownerToken.isEmpty &&
                 self.store.tunnelCoreReleasedToken != ownerToken
-            let tunnelOwnsCore = self.store.desiredOn || tunnelMayOwnCore ||
-                (self.manager.map { self.isActive($0.connection.status) } ?? false)
-            if tunnelOwnsCore {
-                if MobileRunning() {
-                    MobileStop()
+            let tunnelActive = self.manager.map { self.isActive($0.connection.status) } ?? false
+            if self.store.desiredOn || tunnelActive {
+                if MobileRunning(), !MobileStop() {
+                    self.main.async { result("The app core did not stop in time") }
+                    return
                 }
                 self.main.async { result(nil) }
+                return
+            }
+            if tunnelMayOwnCore {
+                self.main.async { result("The VPN extension has not released the core") }
                 return
             }
             if MobileRunning() {
@@ -199,8 +203,19 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         vpnStartPending = on
         worker.async { [weak self] in
             guard let self else { return }
-            if MobileRunning() {
-                MobileStop()
+            if MobileRunning(), !MobileStop() {
+                self.main.async {
+                    guard self.vpnOperationID == operationID else {
+                        result(FlutterError(code: "vpn_cancelled", message: "The VPN operation was superseded", details: nil))
+                        return
+                    }
+                    self.vpnStartPending = false
+                    self.store.desiredOn = false
+                    self.store.lastError = "The app core did not stop in time"
+                    self.store.phase = "disconnected"
+                    result(FlutterError(code: "core_handoff_failed", message: self.store.lastError, details: nil))
+                }
+                return
             }
             self.store.dashboardAddress = ""
             self.loadManager { [weak self] manager in
@@ -354,7 +369,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
             }
             var emptyOwnerChecks = 0
             var ownerReleased = false
-            for _ in 0..<100 {
+            for _ in 0..<200 {
                 guard isCurrent() else {
                     self.main.async {
                         result(FlutterError(code: "vpn_cancelled", message: "The VPN operation was superseded", details: nil))
@@ -608,6 +623,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                           self.store.desiredOn
                     else { return }
                     self.store.dashboardAddress = address
+                    self.reconnectAttempts = 0
                 }
             }
         } catch {
@@ -619,11 +635,8 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         guard let connection = manager?.connection else { return }
         let active = isActive(connection.status)
         if active {
-            if connection.status == .connected {
-                reconnectAttempts = 0
-                if store.dashboardAddress.isEmpty {
-                    requestProviderStatus(connection)
-                }
+            if connection.status == .connected || connection.status == .reasserting {
+                requestProviderStatus(connection)
             }
             restoringVPN = false
             vpnStartPending = false
@@ -655,8 +668,14 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                   !self.vpnStartPending,
                   !self.restoringVPN else { return }
             if MobileRunning() {
-                MobileStop()
+                guard MobileStop() else {
+                    self.store.desiredOn = false
+                    self.store.lastError = "The app core did not stop in time"
+                    self.store.phase = "disconnected"
+                    return
+                }
             }
+            guard self.vpnOperationID == requestedOperation, self.store.desiredOn else { return }
             self.store.dashboardAddress = ""
             self.loadManager { [weak self] manager in
                 guard let self,

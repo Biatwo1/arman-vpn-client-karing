@@ -32,7 +32,7 @@ func TestDashboardStartsWithConfiguredPortTaken(t *testing.T) {
 	if err := Start(paths.Dir, false); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(Stop)
+	t.Cleanup(func() { Stop() })
 
 	var addr string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {

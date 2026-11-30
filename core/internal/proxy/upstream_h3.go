@@ -173,7 +173,7 @@ func newH3ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 }
 
 func (s *h3ProxySession) OpenTunnel(authority string) (net.Conn, error) {
-	reqBody := newTunnelWriteBuffer(defaultTunnelWriteBufSize)
+	reqBody := newTunnelWriteBuffer(0)
 	resp, cancel, err := roundTripWithOpenTimeout(s.timeout, func(ctx context.Context) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodConnect, "https://"+authority, reqBody)
 		if err != nil {

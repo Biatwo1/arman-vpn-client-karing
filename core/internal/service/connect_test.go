@@ -85,6 +85,17 @@ func TestConnectRetriesBeforePublishingFailure(t *testing.T) {
 	}
 }
 
+func TestSetOnKeepsProxyOnWithoutConnectDeadline(t *testing.T) {
+	shortConnectWindow(t)
+	d := runOffDaemon(t, "clear")
+	d.SetOn(true)
+	waitMessage(t, d, PhaseRunning, "Proxy running")
+	time.Sleep(300 * time.Millisecond)
+	if !d.IsOn() || d.ConnectPending() || connectFailure(t, d) != "" {
+		t.Fatalf("persistent power: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	}
+}
+
 // The app's button gives up; a browser's (a server's dashboard) does not.
 func TestPowerFromABrowserIsNotGivenUp(t *testing.T) {
 	shortConnectWindow(t)

@@ -234,7 +234,7 @@ const saturatedOpenWait = 10 * time.Second
 var errSessionSaturated = errors.New("upstream session has no free stream")
 
 func (s *h2ProxySession) OpenTunnel(authority string) (net.Conn, error) {
-	reqBody := newTunnelWriteBuffer(defaultTunnelWriteBufSize)
+	reqBody := newTunnelWriteBuffer(0)
 	busy := s.saturated()
 	timeout := s.timeout
 	if busy && (timeout <= 0 || timeout > saturatedOpenWait) {

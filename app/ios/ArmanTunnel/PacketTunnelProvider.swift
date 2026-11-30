@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Mach
 import Mobile
 import Network
 import NetworkExtension
@@ -28,6 +29,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var hevReturned = false
     private var hevExited = false
     private var coreToken = ""
+    private var healthTicks = 0
+    private var pathUpdateWorkItem: DispatchWorkItem?
+    private var notReadyTicks = 0
 
     override func startTunnel(
         options: [String: NSObject]?,
@@ -49,6 +53,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.running = false
             self.failing = false
             self.coreToken = coreToken
+            self.notReadyTicks = 0
+            self.store.dashboardAddress = ""
             self.store.tunnelCoreToken = coreToken
             return self.lifecycleGeneration
         }
@@ -105,6 +111,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func wake() {
         logger.notice("Tunnel wake requested")
+        MobileRetryNow()
+        MobileNetworkChanged(true)
         guard !isRunning else { return }
         guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
             .providerConfiguration?["dataDir"] as? String,
@@ -173,17 +181,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             do {
-                guard self.hevThread == nil else {
-                    throw ArmanError.tunnel("The previous packet engine is still stopping")
+                let hevDeadline = Date().addingTimeInterval(5)
+                while self.stateQueue.sync(execute: { self.hevThread != nil }) {
+                    guard self.isLifecycleCurrent(lifecycle) else {
+                        throw ArmanError.tunnel("The tunnel start was cancelled")
+                    }
+                    guard Date() < hevDeadline else {
+                        throw ArmanError.tunnel("The previous packet engine is still stopping")
+                    }
+                    Thread.sleep(forTimeInterval: 0.1)
                 }
                 if startCore || !self.coreStarted || !MobileRunning() {
                     if !MobileRunning() {
+                        MobileConfigureTunnelMemory()
                         try MobileCore.start(dataDir: dataDir, on: true)
                     }
                     self.coreStarted = true
                 }
-                MobileConnect()
-                try self.waitForDashboard(dataDir: dataDir, lifecycle: lifecycle)
+                MobileSetOn(true)
+                try self.waitForReady(dataDir: dataDir, lifecycle: lifecycle)
                 guard self.isLifecycleCurrent(lifecycle) else {
                     throw ArmanError.tunnel("The tunnel start was cancelled")
                 }
@@ -202,14 +218,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 try self.startHev(configPath: configPath, generation: generation)
                 self.startPacketPump(generation: generation)
-                self.startPathMonitor()
+                self.startPathMonitor(generation: generation)
                 guard self.isLifecycleCurrent(lifecycle) else {
                     throw ArmanError.tunnel("The tunnel start was cancelled")
                 }
                 self.store.dashboardAddress = MobileDashboardAddress()
                 self.store.phase = "connected"
                 self.store.lastError = ""
-                self.logger.notice("Tunnel pipeline connected")
+                self.logger.notice("Tunnel pipeline connected footprint=\(self.physicalFootprint())")
                 completionHandler(nil)
             } catch {
                 if self.isLifecycleCurrent(lifecycle) {
@@ -221,14 +237,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func waitForDashboard(dataDir: String, lifecycle: Int) throws {
+    private func waitForReady(dataDir: String, lifecycle: Int) throws {
         let tokenURL = URL(fileURLWithPath: dataDir)
             .appendingPathComponent("local-api.token")
         for _ in 0..<300 {
             guard isLifecycleCurrent(lifecycle) else {
                 throw ArmanError.tunnel("The tunnel start was cancelled")
             }
-            if !MobileDashboardAddress().isEmpty && FileManager.default.fileExists(atPath: tokenURL.path) {
+            if !MobileDashboardAddress().isEmpty,
+               !MobileProxyAddress().isEmpty,
+               FileManager.default.fileExists(atPath: tokenURL.path) {
                 return
             }
             if !MobileRunning() {
@@ -236,7 +254,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        throw ArmanError.core("The local API did not start in time")
+        throw ArmanError.core("The local API or proxy did not start in time")
     }
 
     private func openSocketPair() throws {
@@ -256,11 +274,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var bufferSize: Int32 = 2 * 1024 * 1024
         _ = setsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(fds[0], SOL_SOCKET, SO_RCVBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
-        socketPair = fds
+        stateQueue.sync {
+            self.socketPair = fds
+        }
     }
 
     private func startHev(configPath: String, generation: Int) throws {
-        let libraryFD = socketPair[0]
+        let libraryFD = stateQueue.sync { self.socketPair[0] }
         let finished = DispatchSemaphore(value: 0)
         let token = UUID()
         hevReturned = false
@@ -293,8 +313,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.hevExited = true
                 }
                 finished.signal()
-                self.worker.async { [weak self] in
-                    guard let self, self.hevToken == token else { return }
+                self.stateQueue.sync {
+                    guard self.hevToken == token else { return }
                     self.hevThread = nil
                     self.hevFinished = nil
                     self.hevToken = nil
@@ -308,7 +328,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func startPacketPump(generation: Int) {
-        let fileDescriptor = socketPair[1]
+        let fileDescriptor = stateQueue.sync { self.socketPair[1] }
         let source = DispatchSource.makeReadSource(
             fileDescriptor: fileDescriptor,
             queue: ioQueue
@@ -394,15 +414,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func startPathMonitor() {
+    private func startPathMonitor(generation: Int) {
         let monitor = NWPathMonitor()
+        var lastSignature: String?
         monitor.pathUpdateHandler = { [weak self] path in
-            MobileNetworkChanged(path.status == .satisfied)
-            if path.status != .satisfied {
-                self?.store.phase = "connecting"
-            } else if self?.isRunning == true {
-                self?.store.phase = "connected"
+            guard let self, self.isCurrent(generation) else { return }
+            let interfaces = path.availableInterfaces
+                .map { "\($0.name):\($0.type.rawValue)" }
+                .sorted()
+                .joined(separator: ",")
+            let signature = "\(path.status == .satisfied)|\(path.isConstrained)|\(path.isExpensive)|\(interfaces)"
+            guard signature != lastSignature else { return }
+            lastSignature = signature
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.isCurrent(generation) else { return }
+                let satisfied = path.status == .satisfied
+                self.logger.notice("Network path changed satisfied=\(satisfied) signature=\(signature)")
+                MobileNetworkChanged(satisfied)
+                if !satisfied {
+                    self.store.phase = "connecting"
+                } else if self.isRunning {
+                    self.store.phase = "connected"
+                }
             }
+            self.stateQueue.sync {
+                self.pathUpdateWorkItem?.cancel()
+                self.pathUpdateWorkItem = work
+            }
+            self.monitorQueue.asyncAfter(deadline: .now() + 0.5, execute: work)
         }
         monitor.start(queue: monitorQueue)
         pathMonitor = monitor
@@ -417,12 +456,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if !MobileRunning() {
                 self.fail(ArmanError.core(MobileLastError().isEmpty ? "The core stopped" : MobileLastError()))
             } else {
+                let dashboardReady = !MobileDashboardAddress().isEmpty
+                let proxyReady = !MobileProxyAddress().isEmpty
+                self.notReadyTicks = dashboardReady ? 0 : self.notReadyTicks + 1
+                if self.notReadyTicks >= 22 {
+                    self.fail(ArmanError.core("The local API stopped responding"))
+                }
                 let address = MobileDashboardAddress()
                 if !address.isEmpty {
                     self.store.dashboardAddress = address
                 }
                 if !MobileIsOn() && !MobileConnectPending() {
                     self.fail(ArmanError.core("The VPN connection failed"))
+                }
+                self.healthTicks += 1
+                if self.healthTicks % 15 == 0 {
+                    self.logger.notice("Tunnel health footprint=\(self.physicalFootprint()) on=\(MobileIsOn()) pending=\(MobileConnectPending()) dashboard=\(dashboardReady) proxy=\(proxyReady)")
                 }
             }
         }
@@ -437,6 +486,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         pathMonitor?.cancel()
         pathMonitor = nil
+        let pathWork = stateQueue.sync { () -> DispatchWorkItem? in
+            let work = self.pathUpdateWorkItem
+            self.pathUpdateWorkItem = nil
+            return work
+        }
+        pathWork?.cancel()
         healthTimer?.cancel()
         healthTimer = nil
         let source = tunnelSource
@@ -484,18 +539,22 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         closeSocketPair()
         MobileStopTun()
         if stopCore {
-            MobileStop()
+            let stopped = MobileStop()
             coreStarted = false
-            if !coreToken.isEmpty {
+            if stopped, !coreToken.isEmpty {
                 store.tunnelCoreReleasedToken = coreToken
             }
         }
     }
 
     private func closeSocketPair() {
-        for index in 0..<2 where socketPair[index] >= 0 {
-            close(socketPair[index])
-            socketPair[index] = -1
+        let descriptors = stateQueue.sync { () -> [Int32] in
+            let current = self.socketPair
+            self.socketPair = [-1, -1]
+            return current
+        }
+        for descriptor in descriptors where descriptor >= 0 {
+            close(descriptor)
         }
     }
 
@@ -531,6 +590,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             store.tunnelCoreReleasedToken = coreToken
         }
         completionHandler(error)
+    }
+
+    private func physicalFootprint() -> Int64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int64(info.phys_footprint) : 0
     }
 
     private var isRunning: Bool {

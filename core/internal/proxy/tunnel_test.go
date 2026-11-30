@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+func TestIOSTunnelWriteBufferIsSmaller(t *testing.T) {
+	if got := tunnelWriteBufSize("ios"); got != 16<<10 {
+		t.Fatalf("iOS tunnel write buffer = %d", got)
+	}
+	if got := tunnelWriteBufSize("windows"); got != 64<<10 {
+		t.Fatalf("desktop tunnel write buffer = %d", got)
+	}
+}
+
 func TestTunnelWriteBufferRoundTripsAcrossWraparound(t *testing.T) {
 	t.Parallel()
 
@@ -109,7 +118,7 @@ func TestTunnelWriteBufferFailReadUnblocksBlockedWriter(t *testing.T) {
 func TestTunnelConnCloseWriteClosesRequestBody(t *testing.T) {
 	t.Parallel()
 
-	reqBody := newTunnelWriteBuffer(defaultTunnelWriteBufSize)
+	reqBody := newTunnelWriteBuffer(tunnelWriteBufSize("ios"))
 	conn := &tunnelConn{
 		reader:  io.NopCloser(strings.NewReader("")),
 		writer:  reqBody,
@@ -137,7 +146,7 @@ func TestTunnelConnCloseCancelsRequestContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	conn := &tunnelConn{
 		reader: io.NopCloser(strings.NewReader("")),
-		writer: newTunnelWriteBuffer(defaultTunnelWriteBufSize),
+		writer: newTunnelWriteBuffer(0),
 		cancel: cancel,
 		name:   "test-tunnel",
 	}
