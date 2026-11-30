@@ -111,7 +111,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        completionHandler?(nil)
+        guard messageData == Data("status".utf8) else {
+            completionHandler?(nil)
+            return
+        }
+        let address = MobileDashboardAddress()
+        if !address.isEmpty {
+            store.dashboardAddress = address
+        }
+        completionHandler?(Data(address.utf8))
     }
 
     private func setNetworkSettings(_ completion: @escaping (Error?) -> Void) {
@@ -402,8 +410,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self, self.isRunning else { return }
             if !MobileRunning() {
                 self.fail(ArmanError.core(MobileLastError().isEmpty ? "The core stopped" : MobileLastError()))
-            } else if !MobileIsOn() && !MobileConnectPending() {
-                self.fail(ArmanError.core("The VPN connection failed"))
+            } else {
+                let address = MobileDashboardAddress()
+                if !address.isEmpty {
+                    self.store.dashboardAddress = address
+                }
+                if !MobileIsOn() && !MobileConnectPending() {
+                    self.fail(ArmanError.core("The VPN connection failed"))
+                }
             }
         }
         healthTimer = timer

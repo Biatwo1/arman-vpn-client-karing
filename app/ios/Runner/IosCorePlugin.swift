@@ -545,19 +545,37 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         }
     }
 
+    private func requestProviderStatus(_ connection: NEVPNConnection) {
+        connection.sendProviderMessage(Data("status".utf8)) { [weak self] response in
+            guard let self,
+                  let response,
+                  let address = String(data: response, encoding: .utf8),
+                  !address.isEmpty
+            else { return }
+            self.main.async {
+                self.store.dashboardAddress = address
+            }
+        }
+    }
+
     private func handleVPNStatusChange() {
         guard let connection = manager?.connection else { return }
         let active = isActive(connection.status)
         if active {
             if connection.status == .connected {
                 reconnectAttempts = 0
+                if store.dashboardAddress.isEmpty {
+                    requestProviderStatus(connection)
+                }
             }
             restoringVPN = false
             vpnStartPending = false
             store.phase = connection.status == .connected ? "connected" : "connecting"
             return
         }
-        store.dashboardAddress = ""
+        if connection.status == .disconnected || connection.status == .invalid {
+            store.dashboardAddress = ""
+        }
         if !store.desiredOn {
             store.phase = "disconnected"
             return
