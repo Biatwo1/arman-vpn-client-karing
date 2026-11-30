@@ -68,6 +68,7 @@ class OverviewPage extends StatelessWidget {
         onOpenAccounts: onOpenAccounts,
         onOpenConnection: onOpenConnection,
         onOpenUpstreamProxy: onOpenUpstreamProxy,
+        withTopInset: !Platform.isIOS,
       );
     } else {
       home = _DesktopHome(
@@ -92,12 +93,28 @@ class OverviewPage extends StatelessWidget {
             16,
             0,
           ),
-          child: Center(
-            child: ActionChip(
-              avatar: const Icon(Icons.vpn_lock_rounded, size: 18),
-              label: Text('${l.modeVpn} · TUN · ${l.routingGlobal} / ${l.routingSplit}'),
-              onPressed: onOpenRouting,
-            ),
+          child: Column(
+            children: [
+              Card(
+                margin: EdgeInsets.zero,
+                child: SwitchListTile(
+                  dense: true,
+                  secondary: const Icon(Icons.vpn_lock_rounded),
+                  title: Text(l.iosTun),
+                  subtitle: Text(l.iosTunHint),
+                  value: status.proxyOn,
+                  onChanged: core.switchingProxy
+                      ? null
+                      : (v) => runShowingErrors(context, () => core.setOn(v)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ActionChip(
+                avatar: const Icon(Icons.alt_route_rounded, size: 18),
+                label: Text('${l.routingGlobal} / ${l.routingSplit}'),
+                onPressed: onOpenRouting,
+              ),
+            ],
           ),
         ),
         Expanded(child: home),
@@ -1080,10 +1097,12 @@ class _PhoneHome extends StatelessWidget {
     this.onOpenAccounts,
     this.onOpenConnection,
     this.onOpenUpstreamProxy,
+    this.withTopInset = true,
   });
 
   final CoreController core;
   final CoreStatus status;
+  final bool withTopInset;
 
   /// Settings, Show the public IP.
   final bool showIp;
@@ -1241,7 +1260,7 @@ class _PhoneHome extends StatelessWidget {
         : (tv ? l.tapToConnectTv : l.tapToConnectPhone);
     final place = homeLocation(l, status, connected: connected);
     final mismatch = exitMismatchText(l, status);
-    final top = MediaQuery.paddingOf(context).top;
+    final top = withTopInset ? MediaQuery.paddingOf(context).top : 0.0;
     return Stack(
       children: [
         // Soft lights in the state's color and two others.

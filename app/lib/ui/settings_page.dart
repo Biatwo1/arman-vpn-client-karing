@@ -1089,15 +1089,27 @@ class _SettingsPageState extends State<SettingsPage> {
                         : (v) => runShowingErrors(context, () => _core.setOn(v)),
                   ),
                 ),
-                _Choice<String>(
+                _Row(
                   icon: Icons.alt_route_rounded,
-                  title: l.routingMode,
-                  value: on ? 'split' : 'global',
-                  onChanged: _saving ? null : _setRoutingMode,
-                  options: [
-                    ('global', l.routingGlobal, null),
-                    ('split', l.routingSplit, null),
+                  label: l.routingMode,
+                ),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  selected: {on ? 'split' : 'global'},
+                  onSelectionChanged: _saving
+                      ? null
+                      : (values) => _setRoutingMode(values.first),
+                  segments: [
+                    ButtonSegment(value: 'split', label: Text(l.routingSplit)),
+                    ButtonSegment(value: 'global', label: Text(l.routingGlobal)),
                   ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                  child: Text(
+                    on ? l.routingSplitHint : l.routingGlobalHint,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ],
             ),
