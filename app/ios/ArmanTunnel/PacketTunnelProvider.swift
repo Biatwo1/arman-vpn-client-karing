@@ -153,7 +153,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             addresses: ["fdfe:dcba:9876::1"],
             networkPrefixLengths: [126]
         )
-        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", subnetMask: 0)]
+        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
         ipv6.excludedRoutes = []
         settings.ipv6Settings = ipv6
 
