@@ -115,7 +115,16 @@ func TestNetworkChangeReconnects(t *testing.T) {
 	if view.NetworkChangedAt.IsZero() || time.Since(view.NetworkChangedAt) > time.Minute {
 		t.Fatalf("network change time %v", view.NetworkChangedAt)
 	}
-	if err := lazyEcho(t, view.Proxy.Listen, "after"); err != nil {
+	// A connection opened before the asynchronous session swap may be closed.
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		err = lazyEcho(t, view.Proxy.Listen, "after")
+		if err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
 		t.Fatalf("after the change: %v", err)
 	}
 	if f.passes.Load() != 1 {
