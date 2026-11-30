@@ -239,6 +239,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 throw ArmanError.tunnel("Could not make the packet socket non-blocking")
             }
         }
+        var bufferSize: Int32 = 2 * 1024 * 1024
+        _ = setsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fds[0], SOL_SOCKET, SO_RCVBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
         socketPair = fds
     }
 
@@ -345,9 +348,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 writeError = errno
             }
         }
+        // A full nonblocking socket is backpressure; TCP recovers from a dropped packet.
         if let writeError,
            writeError != EAGAIN,
            writeError != EWOULDBLOCK,
+           writeError != ENOBUFS,
+           writeError != EINTR,
            isCurrent(generation) {
             fail(ArmanError.tunnel("Writing to hev failed: \(String(cString: strerror(writeError)))"))
         }

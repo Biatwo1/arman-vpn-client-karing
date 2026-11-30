@@ -86,7 +86,12 @@ class OverviewPage extends StatelessWidget {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.viewPaddingOf(context).top + 8,
+            16,
+            0,
+          ),
           child: Center(
             child: ActionChip(
               avatar: const Icon(Icons.vpn_lock_rounded, size: 18),
