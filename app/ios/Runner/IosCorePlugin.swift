@@ -304,7 +304,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                             return
                         }
                         do {
-                            logger.notice("Starting VPN tunnel")
+                            self.logger.notice("Starting VPN tunnel")
                             try manager.connection.startVPNTunnel(options: nil)
                             self.waitForTunnel(result, operationID: operationID)
                         } catch {
