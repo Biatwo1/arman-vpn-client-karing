@@ -93,6 +93,22 @@ final class SharedVPNStore {
         }
     }
 
+    var tunnelCoreOwner: String {
+        get { defaults.string(forKey: "vpn.tunnelCoreOwner") ?? "" }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: "vpn.tunnelCoreOwner")
+            } else {
+                defaults.set(newValue, forKey: "vpn.tunnelCoreOwner")
+            }
+        }
+    }
+
+    var tunnelCorePID: Int32 {
+        get { Int32(defaults.integer(forKey: "vpn.tunnelCorePID")) }
+        set { defaults.set(newValue, forKey: "vpn.tunnelCorePID") }
+    }
+
     var tunnelCoreReleasedToken: String {
         get { defaults.string(forKey: "vpn.tunnelCoreReleasedToken") ?? "" }
         set {

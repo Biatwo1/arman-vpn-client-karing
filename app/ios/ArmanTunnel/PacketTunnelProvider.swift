@@ -54,7 +54,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.coreToken = coreToken
             self.notReadyTicks = 0
             self.store.dashboardAddress = ""
+            self.store.tunnelCoreOwner = "\(coreToken):\(getpid())"
             self.store.tunnelCoreToken = coreToken
+            self.store.tunnelCorePID = getpid()
             return self.lifecycleGeneration
         }
 
@@ -151,7 +153,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             addresses: ["fdfe:dcba:9876::1"],
             networkPrefixLengths: [126]
         )
-        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", networkPrefixLength: 0)]
+        ipv6.includedRoutes = [NEIPv6Route(destinationAddress: "::", subnetMask: 0)]
         ipv6.excludedRoutes = []
         settings.ipv6Settings = ipv6
 
@@ -542,6 +544,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             coreStarted = false
             if stopped, !coreToken.isEmpty {
                 store.tunnelCoreReleasedToken = coreToken
+                store.tunnelCorePID = 0
+                store.tunnelCoreOwner = ""
             }
         }
     }
@@ -587,6 +591,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         store.phase = "disconnected"
         if !coreToken.isEmpty {
             store.tunnelCoreReleasedToken = coreToken
+            store.tunnelCorePID = 0
+            store.tunnelCoreOwner = ""
         }
         completionHandler(error)
     }

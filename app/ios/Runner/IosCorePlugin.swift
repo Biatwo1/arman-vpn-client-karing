@@ -1,13 +1,16 @@
 #if PAID_TUNNEL_APP
+import Darwin
 import Flutter
 import Foundation
 import Mobile
 import NetworkExtension
+import os
 import UIKit
 
 final class IosCorePlugin: NSObject, FlutterPlugin {
     private let channel: FlutterMethodChannel
     private let store = SharedVPNStore.shared
+    private let logger = Logger(subsystem: "com.arman.vpn", category: "core")
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
@@ -15,6 +18,10 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     private var reconnectAttempts = 0
     private var managerLoading = false
     private var managerLoadCompletions: [(NETunnelProviderManager?) -> Void] = []
+    private var managerLoadID: UInt64 = 0
+    private var managerLoadTimeout: DispatchWorkItem?
+    private var managerLoadFailedAt: Date?
+    private var restoreSaveTimeout: DispatchWorkItem?
     private var restoringVPN = false
     private var vpnStartPending = false
     private var vpnOperationID: UInt64 = 0
@@ -72,20 +79,18 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         case "isRunning":
             result(MobileRunning())
         case "dashboardAddress":
-            loadManager { manager in
-                if let manager, self.isActive(manager.connection.status) {
-                    result(self.store.dashboardAddress)
-                    return
-                }
+            if store.desiredOn || coreOwnerIsAlive() {
+                result(store.dashboardAddress)
+            } else {
                 result(MobileDashboardAddress())
             }
         case "vpnActive":
-            loadManager { [weak self] manager in
-                guard let self, let manager else {
-                    result(false)
-                    return
-                }
-                result(self.isActive(manager.connection.status))
+            if store.desiredOn || coreOwnerIsAlive() {
+                result(true)
+            } else if let manager {
+                result(isActive(manager.connection.status))
+            } else {
+                result(false)
             }
         case "setOn":
             guard let args = call.arguments as? [String: Any] else {
@@ -117,61 +122,73 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     }
 
     private func startCore(_ result: @escaping FlutterResult) {
-        worker.async { [weak self] in
+        main.async { [weak self] in
             guard let self else {
                 result(nil)
                 return
             }
-            if self.manager == nil, !self.store.desiredOn {
-                self.loadManager { [weak self] _ in
-                    self?.main.async {
-                        guard let self else {
-                            result(nil)
-                            return
-                        }
-                        guard self.manager != nil else {
-                            result("The VPN state could not be verified")
-                            return
-                        }
-                        self.startCore(result)
-                    }
-                }
-                return
-            }
-            let ownerToken = self.store.tunnelCoreToken
-            let tunnelMayOwnCore = !ownerToken.isEmpty &&
-                self.store.tunnelCoreReleasedToken != ownerToken
+            let managerLoaded = self.manager != nil
             let tunnelActive = self.manager.map { self.isActive($0.connection.status) } ?? false
-            if self.store.desiredOn || tunnelActive {
-                if MobileRunning(), !MobileStop() {
-                    self.main.async { result("The app core did not stop in time") }
+            self.worker.async { [weak self] in
+                guard let self else {
+                    result(nil)
                     return
                 }
-                self.main.async { result(nil) }
-                return
-            }
-            if tunnelMayOwnCore {
-                self.main.async { result("The VPN extension has not released the core") }
-                return
-            }
-            if MobileRunning() {
-                self.main.async { result(nil) }
-                return
-            }
-            do {
-                let directory = try ArmanConfig.dataDirectory()
-                self.store.dashboardAddress = ""
-                try MobileCore.start(dataDir: directory.path, on: false)
-                self.store.phase = "disconnected"
-                self.store.lastError = ""
-                self.main.async { result(nil) }
-            } catch {
-                self.store.lastError = (error as NSError).localizedDescription
-                self.main.async {
-                    result((error as NSError).localizedDescription)
+                if self.store.desiredOn || tunnelActive || self.coreOwnerIsAlive() {
+                    if MobileRunning(), !MobileStop() {
+                        self.main.async { result("The app core did not stop in time") }
+                        return
+                    }
+                    self.main.async { result(nil) }
+                    return
+                }
+                if MobileRunning() {
+                    self.main.async { result(nil) }
+                    return
+                }
+                do {
+                    let directory = try ArmanConfig.dataDirectory()
+                    self.logger.notice("Starting local core manager_loaded=\(managerLoaded)")
+                    self.store.dashboardAddress = ""
+                    try MobileCore.start(dataDir: directory.path, on: false)
+                    self.store.phase = "disconnected"
+                    self.store.lastError = ""
+                    self.logger.notice("Local core started")
+                    self.main.async { result(nil) }
+                } catch {
+                    self.store.lastError = (error as NSError).localizedDescription
+                    self.main.async {
+                        result((error as NSError).localizedDescription)
+                    }
                 }
             }
         }
+    }
+
+    private func currentCoreOwnerToken() -> String {
+        let owner = store.tunnelCoreOwner
+        guard !owner.isEmpty else { return store.tunnelCoreToken }
+        guard let token = owner.split(separator: ":").first else { return "" }
+        return String(token)
+    }
+
+    private func coreOwnerIsAlive() -> Bool {
+        let owner = store.tunnelCoreOwner
+        if !owner.isEmpty {
+            let parts = owner.split(separator: ":")
+            guard parts.count == 2, let pid = Int32(String(parts[1])) else { return false }
+            if store.tunnelCoreReleasedToken == String(parts[0]) { return false }
+            return processIsAlive(pid)
+        }
+        let token = store.tunnelCoreToken
+        guard !token.isEmpty, store.tunnelCoreReleasedToken != token else { return false }
+        return processIsAlive(store.tunnelCorePID)
+    }
+
+    private func processIsAlive(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        if kill(pid, 0) == 0 { return true }
+        return errno == EPERM
     }
 
     private func makeTunnelProtocol() throws -> NETunnelProviderProtocol {
@@ -198,6 +215,8 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
         let operationID = vpnOperationID
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
+        restoreSaveTimeout?.cancel()
+        restoreSaveTimeout = nil
         reconnectAttempts = 0
         restoringVPN = false
         vpnStartPending = on
@@ -262,6 +281,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                 manager.protocolConfiguration = tunnelProtocol
                 manager.isEnabled = true
                 manager.isOnDemandEnabled = false
+                logger.notice("Saving VPN configuration on=\(on)")
                 manager.saveToPreferences { error in
                     self.main.async {
                         guard self.vpnOperationID == operationID else {
@@ -284,6 +304,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                             return
                         }
                         do {
+                            logger.notice("Starting VPN tunnel")
                             try manager.connection.startVPNTunnel(options: nil)
                             self.waitForTunnel(result, operationID: operationID)
                         } catch {
@@ -376,7 +397,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                     }
                     return
                 }
-                let ownerToken = self.store.tunnelCoreToken
+                let ownerToken = self.currentCoreOwnerToken()
                 if ownerToken.isEmpty {
                     emptyOwnerChecks += 1
                     if emptyOwnerChecks >= 2 {
@@ -385,7 +406,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                     }
                 } else {
                     emptyOwnerChecks = 0
-                    if self.store.tunnelCoreReleasedToken == ownerToken {
+                    if self.store.tunnelCoreReleasedToken == ownerToken || !self.coreOwnerIsAlive() {
                         ownerReleased = true
                         break
                     }
@@ -457,6 +478,8 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
             self.providerStatusRequestID += 1
             self.reconnectWorkItem?.cancel()
             self.reconnectWorkItem = nil
+            self.restoreSaveTimeout?.cancel()
+            self.restoreSaveTimeout = nil
             self.restoringVPN = false
             self.vpnStartPending = false
             self.store.desiredOn = false
@@ -536,9 +559,14 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
     }
 
     private func loadManager(completion: @escaping (NETunnelProviderManager?) -> Void) {
-        self.main.async {
+        main.async {
             if let manager = self.manager {
                 completion(manager)
+                return
+            }
+            if let failedAt = self.managerLoadFailedAt,
+               Date().timeIntervalSince(failedAt) < 10 {
+                completion(nil)
                 return
             }
             if self.managerLoading {
@@ -546,14 +574,20 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                 return
             }
             self.managerLoading = true
+            self.managerLoadID += 1
+            let loadID = self.managerLoadID
+            self.managerLoadCompletions = [completion]
+            self.logger.notice("Loading VPN configurations")
+            let timeout = DispatchWorkItem { [weak self] in
+                self?.finishManagerLoad(nil, loadID: loadID)
+            }
+            self.managerLoadTimeout = timeout
+            self.main.asyncAfter(deadline: .now() + 3, execute: timeout)
             NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
-                DispatchQueue.main.async {
-                    guard let self else {
-                        completion(nil)
-                        return
-                    }
+                self?.main.async {
+                    guard let self, self.managerLoadID == loadID else { return }
                     guard error == nil, let managers else {
-                        self.finishManagerLoad(nil, completion: completion)
+                        self.finishManagerLoad(nil, loadID: loadID)
                         return
                     }
                     let tunnelID = ArmanConfig.tunnelBundleIdentifier
@@ -566,10 +600,9 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                         ?? matching.first
                         ?? NETunnelProviderManager()
                     let duplicates = matching.filter { $0 !== selected }
-                    self.removeManagers(duplicates) {
-                        self.manager = selected
-                        self.finishManagerLoad(selected, completion: completion)
-                    }
+                    self.manager = selected
+                    self.finishManagerLoad(selected, loadID: loadID)
+                    self.removeManagers(duplicates) {}
                 }
             }
         }
@@ -577,14 +610,19 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
 
     private func finishManagerLoad(
         _ manager: NETunnelProviderManager?,
-        completion: @escaping (NETunnelProviderManager?) -> Void
+        loadID: UInt64
     ) {
+        guard managerLoadID == loadID else { return }
+        managerLoadID += 1
+        managerLoadTimeout?.cancel()
+        managerLoadTimeout = nil
         managerLoading = false
+        managerLoadFailedAt = manager == nil ? Date() : nil
         let completions = managerLoadCompletions
         managerLoadCompletions.removeAll()
-        completion(manager)
-        for pending in completions {
-            pending(manager)
+        logger.notice("VPN configuration load completed success=\(manager != nil)")
+        for completion in completions {
+            completion(manager)
         }
     }
 
@@ -633,6 +671,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
 
     private func handleVPNStatusChange() {
         guard let connection = manager?.connection else { return }
+        logger.notice("VPN status changed raw=\(connection.status.rawValue)")
         let active = isActive(connection.status)
         if active {
             if connection.status == .connected || connection.status == .reasserting {
@@ -705,8 +744,24 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                     manager.protocolConfiguration = try self.makeTunnelProtocol()
                     manager.isEnabled = true
                     manager.isOnDemandEnabled = false
+                    let saveTimeout = DispatchWorkItem { [weak self] in
+                        guard let self, self.vpnOperationID == operationID else { return }
+                        self.restoreSaveTimeout = nil
+                        self.vpnOperationID += 1
+                        let timeoutOperation = self.vpnOperationID
+                        self.failTunnelOperation(
+                            { _ in },
+                            operationID: timeoutOperation,
+                            code: "vpn_timeout",
+                            message: "The VPN configuration save timed out"
+                        )
+                    }
+                    self.restoreSaveTimeout = saveTimeout
+                    self.main.asyncAfter(deadline: .now() + 10, execute: saveTimeout)
                     manager.saveToPreferences { error in
                         self.main.async {
+                            self.restoreSaveTimeout?.cancel()
+                            self.restoreSaveTimeout = nil
                             guard self.vpnOperationID == operationID else { return }
                             self.restoringVPN = false
                             self.vpnStartPending = false
@@ -722,6 +777,7 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                             }
                             do {
                                 try manager.connection.startVPNTunnel(options: nil)
+                                self.waitForTunnel({ _ in }, operationID: operationID)
                             } catch {
                                 self.failTunnelOperation(
                                     { _ in },
@@ -733,6 +789,8 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
                         }
                     }
                 } catch {
+                    self.restoreSaveTimeout?.cancel()
+                    self.restoreSaveTimeout = nil
                     guard self.vpnOperationID == operationID else { return }
                     self.failTunnelOperation(
                         { _ in },
