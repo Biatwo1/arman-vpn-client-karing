@@ -547,15 +547,19 @@ final class IosCorePlugin: NSObject, FlutterPlugin {
 
     private func requestProviderStatus(_ connection: NEVPNConnection) {
         guard let session = connection as? NETunnelProviderSession else { return }
-        session.sendProviderMessage(Data("status".utf8)) { [weak self] response in
-            guard let self,
-                  let response,
-                  let address = String(data: response, encoding: .utf8),
-                  !address.isEmpty
-            else { return }
-            self.main.async {
-                self.store.dashboardAddress = address
+        do {
+            try session.sendProviderMessage(Data("status".utf8)) { [weak self] response in
+                guard let self,
+                      let response,
+                      let address = String(data: response, encoding: .utf8),
+                      !address.isEmpty
+                else { return }
+                self.main.async {
+                    self.store.dashboardAddress = address
+                }
             }
+        } catch {
+            store.lastError = error.localizedDescription
         }
     }
 
