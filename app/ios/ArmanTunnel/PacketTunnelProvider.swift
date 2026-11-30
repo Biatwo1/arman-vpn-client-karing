@@ -419,7 +419,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self, self.isCurrent(generation) else { return }
             let interfaces = path.availableInterfaces
-                .map { "\($0.name):\($0.type.rawValue)" }
+                .map { "\($0.name):\(String(describing: $0.type))" }
                 .sorted()
                 .joined(separator: ",")
             let signature = "\(path.status == .satisfied)|\(path.isConstrained)|\(path.isExpensive)|\(interfaces)"
