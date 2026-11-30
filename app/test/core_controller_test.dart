@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/core/core_api.dart';
 import 'package:arman_vpn/core/core_controller.dart';
@@ -29,6 +31,25 @@ class _FlakyApi implements CoreApi {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BlockingApi extends _FlakyApi {
+  final started = Completer<void>();
+  final response = Completer<CoreStatus>();
+
+  @override
+  Future<CoreStatus> status() {
+    started.complete();
+    return response.future;
+  }
+}
+
+class _PoweredApi extends _FlakyApi {
+  @override
+  Future<CoreStatus> status() async => CoreStatus.fromJson({
+    'state': {'phase': 'running', 'message': 'Proxy running'},
+    'proxy_on': true,
+  });
 }
 
 /// A running core whose auto-connect tests the connection; it counts the
@@ -189,6 +210,31 @@ void main() {
     expect(core.unavailable?.problem, CoreProblem.notAnswering);
     await core.refresh();
     expect(core.unavailable, isNull, reason: 'it answers again');
+    core.dispose();
+  });
+
+  test('a stale refresh cannot close the core client after a handoff', () async {
+    final first = _BlockingApi();
+    final second = _PoweredApi();
+    var connections = 0;
+    final core = CoreController(
+      () async => ++connections == 1 ? first : second,
+      turnOn: (_) async {},
+      pollInterval: const Duration(hours: 1),
+    );
+    final refresh = core.refresh();
+    await first.started.future;
+
+    await core.setOn(true);
+    expect(core.api, same(second));
+    first.response.completeError(
+      const CoreUnavailable(CoreProblem.notAnswering, 'old connection reset'),
+    );
+    await refresh;
+
+    expect(core.api, same(second));
+    expect(second.closed, isFalse);
+    expect(core.unavailable, isNull);
     core.dispose();
   });
 

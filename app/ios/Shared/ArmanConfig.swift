@@ -82,6 +82,28 @@ final class SharedVPNStore {
         }
     }
 
+    var tunnelCoreToken: String {
+        get { defaults.string(forKey: "vpn.tunnelCoreToken") ?? "" }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: "vpn.tunnelCoreToken")
+            } else {
+                defaults.set(newValue, forKey: "vpn.tunnelCoreToken")
+            }
+        }
+    }
+
+    var tunnelCoreReleasedToken: String {
+        get { defaults.string(forKey: "vpn.tunnelCoreReleasedToken") ?? "" }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: "vpn.tunnelCoreReleasedToken")
+            } else {
+                defaults.set(newValue, forKey: "vpn.tunnelCoreReleasedToken")
+            }
+        }
+    }
+
     var phase: String {
         get { defaults.string(forKey: "vpn.phase") ?? "disconnected" }
         set { defaults.set(newValue, forKey: "vpn.phase") }

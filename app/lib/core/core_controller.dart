@@ -52,6 +52,7 @@ class CoreController extends ChangeNotifier {
   Timer? _quick;
   bool _polling = false;
   int _tick = 0;
+  int _apiGeneration = 0;
 
   /// Failed reads in a row while the core answered before; the first one
   /// is retried at once instead of showing the core as lost.
@@ -117,11 +118,22 @@ class CoreController extends ChangeNotifier {
   Future<void> refresh({bool accountsToo = false}) async {
     if (_polling || _disposed) return;
     _polling = true;
+    final generation = _apiGeneration;
+    CoreApi? api;
     try {
-      final api = _api ??= await _connect();
+      final existing = _api;
+      final connected = existing ?? await _connect();
+      if (generation != _apiGeneration) {
+        if (existing == null) connected.close();
+        return;
+      }
+      _api ??= connected;
+      api = connected;
+      if (!_isCurrent(connected, generation)) return;
       // Flags the app does not carry come from this core.
-      RemoteFlags.use(api);
-      final next = await api.status();
+      RemoteFlags.use(connected);
+      final next = await connected.status();
+      if (!_isCurrent(connected, generation)) return;
       final readAccounts = accountsToo || accounts == null || _tick % 3 == 0;
       _tick++;
       status = next;
@@ -137,10 +149,12 @@ class CoreController extends ChangeNotifier {
           next.lastTest!.at!.isAfter(_test!.at!)) {
         _test = null;
       }
-      if (readAccounts) accounts = await api.accounts();
+      if (readAccounts) accounts = await connected.accounts();
+      if (!_isCurrent(connected, generation)) return;
       unavailable = null;
       _failures = 0;
     } on CoreUnavailable catch (e) {
+      if (api == null || !_isCurrent(api, generation)) return;
       // One failed read while the core answered is tried again at once:
       // Android closes the app's open connections, the one to the core
       // included, when the phone's network goes away.
@@ -153,6 +167,7 @@ class CoreController extends ChangeNotifier {
       // 401/403: the token changed (another core took the address); find
       // the core again. Other errors are passing.
       if (e.statusCode == 401 || e.statusCode == 403) {
+        if (api == null || !_isCurrent(api, generation)) return;
         _lost(CoreUnavailable(CoreProblem.refused, e.message));
       }
     } finally {
@@ -168,10 +183,18 @@ class CoreController extends ChangeNotifier {
     }
   }
 
-  void _lost(CoreUnavailable problem) {
-    _failures = 0;
+  bool _isCurrent(CoreApi api, int generation) =>
+      !_disposed && generation == _apiGeneration && identical(_api, api);
+
+  void _invalidateApi() {
+    _apiGeneration++;
     _api?.close();
     _api = null;
+  }
+
+  void _lost(CoreUnavailable problem) {
+    _failures = 0;
+    _invalidateApi();
     unavailable = problem;
   }
 
@@ -250,8 +273,7 @@ class CoreController extends ChangeNotifier {
         await (turnOn ?? _require().setPower)(on);
       } catch (_) {
         if (turnOn != null) {
-          _api?.close();
-          _api = null;
+          _invalidateApi();
           unavailable = null;
         }
         rethrow;
@@ -259,8 +281,7 @@ class CoreController extends ChangeNotifier {
       if (turnOn != null) {
         // iOS hands the core from the app process to the tunnel extension
         // (and back), so the old loopback client cannot survive the handoff.
-        _api?.close();
-        _api = null;
+        _invalidateApi();
         unavailable = null;
       }
       final api = _api ??= await _connect();

@@ -27,24 +27,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var coreStarted = false
     private var hevReturned = false
     private var hevExited = false
+    private var coreToken = ""
 
     override func startTunnel(
         options: [String: NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
         logger.notice("Tunnel start requested")
+        guard let configuration = (protocolConfiguration as? NETunnelProviderProtocol)?
+            .providerConfiguration,
+            let dataDir = configuration["dataDir"] as? String,
+            let coreToken = configuration["coreToken"] as? String,
+            !dataDir.isEmpty,
+            !coreToken.isEmpty
+        else {
+            finish(completionHandler, ArmanError.configuration("Missing tunnel configuration"))
+            return
+        }
         let lifecycle = stateQueue.sync { () -> Int in
             self.lifecycleGeneration += 1
             self.running = false
             self.failing = false
+            self.coreToken = coreToken
+            self.store.tunnelCoreToken = coreToken
             return self.lifecycleGeneration
-        }
-        guard let dataDir = (protocolConfiguration as? NETunnelProviderProtocol)?
-            .providerConfiguration?["dataDir"] as? String,
-            !dataDir.isEmpty
-        else {
-            finish(completionHandler, ArmanError.configuration("Missing shared data directory"))
-            return
         }
 
         setNetworkSettings { [weak self] error in
@@ -480,6 +486,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if stopCore {
             MobileStop()
             coreStarted = false
+            if !coreToken.isEmpty {
+                store.tunnelCoreReleasedToken = coreToken
+            }
         }
     }
 
@@ -518,6 +527,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         store.lastError = error.localizedDescription
         store.phase = "disconnected"
+        if !coreToken.isEmpty {
+            store.tunnelCoreReleasedToken = coreToken
+        }
         completionHandler(error)
     }
 
